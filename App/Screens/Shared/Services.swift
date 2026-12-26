@@ -13,6 +13,8 @@ import SwiftUI
     var letGo: @MainActor () -> Void
     /// Throws away a recording that was never sent.
     var remove: @MainActor (Bug) -> Void
+    /// He's changing a bug that hasn't got through, so nothing of it may go out by itself.
+    var hold: @MainActor (Bug) -> Void = { _ in }
     /// 0...1 for a bug on its way.
     var progress: @MainActor (Bug) -> Double? = { _ in nil }
     /// One plain sentence when the last refresh didn't work.
