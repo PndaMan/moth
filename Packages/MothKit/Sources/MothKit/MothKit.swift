@@ -87,6 +87,8 @@ final class Hub: @unchecked Sendable {
 
     private var settings: Settings?
     private var on = false
+    /// The log is read a little behind, so its last lines come in after the recording ended.
+    private var isClosing = false
     private var waiting: [Event] = []
     private var work: Task<Void, Never>?
 
@@ -97,10 +99,10 @@ final class Hub: @unchecked Sendable {
     func set(_ settings: Settings) { lock.withLock { self.settings = settings } }
 
     /// Cleans an event here, before anything of it is kept.
-    func add(_ event: Event) {
+    func add(_ event: Event, late: Bool = false) {
         let clean = Sanitizer.event(event)
         lock.withLock {
-            guard on else { return }
+            guard on || late && isClosing else { return }
             if waiting.count >= Self.most { waiting.removeFirst(Self.most / 10) }
             waiting.append(clean)
         }
@@ -110,6 +112,7 @@ final class Hub: @unchecked Sendable {
         lock.withLock {
             guard on != wanted, let settings else { return }
             on = wanted
+            isClosing = !wanted
             if wanted {
                 waiting = []
                 work?.cancel()
@@ -128,7 +131,17 @@ final class Hub: @unchecked Sendable {
 
     private func run(_ settings: Settings) async {
         let queue = DispatchQueue(label: "com.pndaman.moth.kit", qos: .utility)
-        let logs = LogWatch(skipping: settings.skipping)
+        // Reading the system log can take seconds, and nothing else may wait for it.
+        let logs = Task.detached(priority: .utility) { [weak self] in
+            let watch = LogWatch(skipping: settings.skipping)
+            while let self, !Task.isCancelled {
+                let last = !self.isOn
+                watch.collect { self.add($0, late: true) }
+                if last { return }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        defer { logs.cancel() }
         while isOn, !Task.isCancelled {
             let connection = LinkConnection(port: settings.port)
             do {
@@ -136,14 +149,13 @@ final class Hub: @unchecked Sendable {
                 // Proves it's Moth before a word about this app is said.
                 let sender = try await connection.greet(key: settings.key)
                 try await sender.send(.about(settings.app))
-                while !Task.isCancelled {
-                    let last = !isOn
-                    logs.collect { self.add($0) }
-                    // The frame has to stay well under the link's limit, whatever is in the events.
-                    for batch in Self.batches(take()) { try await sender.send(.events(batch)) }
-                    if last { break }
-                    try await Task.sleep(for: .milliseconds(400))
+                while isOn, !Task.isCancelled {
+                    try await flush(to: sender)
+                    try await Task.sleep(for: .milliseconds(300))
                 }
+                try await flush(to: sender)
+                await logs.value
+                try await flush(to: sender)
                 await sender.close()
             } catch {
                 connection.close()
@@ -151,7 +163,12 @@ final class Hub: @unchecked Sendable {
                 try? await Task.sleep(for: .seconds(2))
             }
         }
-        _ = take()
+        lock.withLock { if !on { (isClosing, waiting) = (false, []) } }
+    }
+
+    /// The frame has to stay well under the link's limit, whatever is in the events.
+    private func flush(to sender: LinkSender) async throws {
+        for batch in Self.batches(take()) { try await sender.send(.events(batch)) }
     }
 
     static func batches(_ events: [Event], most: Int = 300_000) -> [[Event]] {
