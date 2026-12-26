@@ -51,7 +51,7 @@ import Testing
         // Held first frame, then the film.
         #expect(try await Film.color(target, x: 0.5, y: 0.5, at: 1).r < 90)
         #expect(try await Film.color(target, x: 0.5, y: 0.5, at: 4.6).r > 160)
-        #expect(await SoundTracks.voice(in: try await asset.loadTracks(withMediaType: .audio)) != nil)
+        #expect(await SoundTracks.voices(in: try await asset.loadTracks(withMediaType: .audio)).count == 1)
         let bars = await Loudness.bars(in: target, count: 10)
         #expect(bars[2] > 0.5)
 
@@ -60,6 +60,28 @@ import Testing
         #expect(abs(try await AVURLAsset(url: sent).load(.duration).seconds - line.duration) < 0.3)
         #expect(try await Film.color(sent, x: 0.5, y: 0.5, at: 1).r < 90)
         #expect(try await Film.color(sent, x: 0.5, y: 0.5, at: 4.6).r > 160)
+    }
+
+    /// A phone call cut his voice in two while the app was playing something.
+    @Test func piecesMakeOneVoice() async throws {
+        let folder = try Film.folder()
+        let notes = try await Film.screen(in: folder, seconds: 4, sound: true)
+        try Film.voice(in: folder, start: notes.start, seconds: 1)
+        try Film.voice(in: folder, start: notes.start + 2, seconds: 1)
+        let line = Timeline(videoStart: notes.start, videoDuration: notes.duration, pieces: VoiceRecorder.pieces(in: folder.url), spokeAt: nil)
+        let target = Film.file("pieces.mov")
+        try await Composer.join(folder: folder, notes: notes, line: line, to: target)
+        let asset = AVURLAsset(url: target), sounds = try await asset.loadTracks(withMediaType: .audio)
+        #expect(sounds.count == 2)
+        #expect(await SoundTracks.voices(in: sounds).count == 1)
+        // A player has to play both at once, not offer a choice of language.
+        for sound in sounds { #expect(try await sound.load(.isEnabled)) }
+        #expect(try await asset.loadMediaSelectionGroup(for: .audible) == nil)
+        let bars = await Loudness.bars(in: target, count: Int(line.duration * 2))
+        #expect(bars[0] > 0.5 && bars[3] < 0.1 && bars[4] > 0.5 && bars[7] < 0.1, "\(bars)")
+        let sent = Film.file("pieces.mp4")
+        try await Exporter.export(target, edit: Edit(), to: sent)
+        #expect(try await AVURLAsset(url: sent).loadTracks(withMediaType: .audio).count == 1)
     }
 
     /// Half a second of sound got lost: the words after it must not slide forward.

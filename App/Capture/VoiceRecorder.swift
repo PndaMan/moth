@@ -197,10 +197,11 @@ enum Loudness {
     /// Bars for a waveform: the loudest moment in each of `count` equal parts of an audio or video file.
     static func bars(in url: URL, count: Int) async -> [Float] {
         let asset = AVURLAsset(url: url)
-        guard count > 0, let tracks = try? await asset.loadTracks(withMediaType: .audio), let track = await SoundTracks.voice(in: tracks),
+        guard count > 0, let tracks = try? await asset.loadTracks(withMediaType: .audio),
+              case let voices = await SoundTracks.voices(in: tracks), !voices.isEmpty,
               let duration = try? await asset.load(.duration).seconds, duration > 0,
               let reader = try? AVAssetReader(asset: asset) else { return [Float](repeating: 0, count: max(count, 0)) }
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        let output = AVAssetReaderAudioMixOutput(audioTracks: voices, audioSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
             AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false, AVNumberOfChannelsKey: 1, AVSampleRateKey: 8000,
         ])

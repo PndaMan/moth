@@ -7,10 +7,13 @@ enum SoundTracks {
     static let app = "zxx"
     static let voice = "en"
 
-    static func voice(in tracks: [AVAssetTrack]) async -> AVAssetTrack? {
-        for track in tracks where await isVoice(track) { return track }
-        return nil
+    static func voices(in tracks: [AVAssetTrack]) async -> [AVAssetTrack] {
+        var found: [AVAssetTrack] = []
+        for track in tracks where await isVoice(track) { found.append(track) }
+        return found
     }
+
+    static func voice(in tracks: [AVAssetTrack]) async -> AVAssetTrack? { await voices(in: tracks).first }
 
     static func isVoice(_ track: AVAssetTrack) async -> Bool {
         let tag = (try? await track.load(.extendedLanguageTag)) ?? nil
@@ -47,17 +50,24 @@ enum Composer {
             out.scaleTimeRange(CMTimeRange(start: .zero, duration: frame), toDuration: held)
         }
 
-        for (source, name) in Dictionary(grouping: line.voice, by: \.file).map({ ($0.value, $0.key) }).sorted(by: { $0.0[0].at < $1.0[0].at }) {
-            let asset = AVURLAsset(url: folder.url.appending(path: name))
+        // After a phone call his voice goes on in another piece. Pieces of one format share a track, so a player and
+        // the waveform see one voice.
+        var tracks: [String: AVMutableCompositionTrack] = [:]
+        var assets: [String: AVURLAsset] = [:]
+        for insert in line.voice {
+            let asset = assets[insert.file] ?? AVURLAsset(url: folder.url.appending(path: insert.file))
+            assets[insert.file] = asset
             // A piece that can't be read costs its own seconds, not the recording.
             guard let track = try? await asset.loadTracks(withMediaType: .audio).first, let whole = try? await track.load(.timeRange),
-                  let voice = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+                  let format = try? await track.load(.formatDescriptions).first?.audioStreamBasicDescription else { continue }
+            let kind = "\(format.mFormatID) \(format.mSampleRate) \(format.mChannelsPerFrame)"
+            guard let voice = tracks[kind] ?? composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+            tracks[kind] = voice
             voice.languageCode = "eng"
             voice.extendedLanguageTag = SoundTracks.voice
-            for insert in source {
-                let wanted = CMTimeRange(start: whole.start + time(insert.from), duration: time(insert.duration))
-                try? voice.insertTimeRange(wanted.intersection(whole), of: track, at: time(insert.at))
-            }
+            let wanted = CMTimeRange(start: whole.start + time(insert.from), duration: time(insert.duration)).intersection(whole)
+            // Inserting pushes what's behind it further back; the pieces come in order, so there's nothing behind.
+            try? voice.insertTimeRange(wanted, of: track, at: time(insert.at))
         }
         if let sound = try await film.loadTracks(withMediaType: .audio).first {
             let whole = try await sound.load(.timeRange)

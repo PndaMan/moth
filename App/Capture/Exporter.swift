@@ -39,7 +39,7 @@ enum Exporter {
             ])
             // The app plays softly under his voice. With no voice there, it keeps its own volume.
             var parameters: [AVAudioMixInputParameters] = []
-            let hasVoice = await SoundTracks.voice(in: sounds) != nil
+            let hasVoice = await !SoundTracks.voices(in: sounds).isEmpty
             for track in sounds {
                 let volume = AVMutableAudioMixInputParameters(track: track)
                 volume.setVolume(await SoundTracks.isVoice(track) || !hasVoice ? 1 : 0.4, at: .zero)

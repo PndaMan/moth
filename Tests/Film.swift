@@ -38,6 +38,24 @@ enum Film {
         return buffer
     }
 
+    /// A tenth of a second of what an app plays, as ReplayKit hands it over.
+    static func sound(at time: TimeInterval) throws -> CMSampleBuffer {
+        let pcm = tone(seconds: 0.1, pitch: 220, volume: 0.2)
+        var timing = CMSampleTimingInfo(
+            duration: CMTime(value: 1, timescale: 48_000), presentationTimeStamp: CMTime(seconds: time, preferredTimescale: 48_000), decodeTimeStamp: .invalid
+        )
+        var buffer: CMSampleBuffer?
+        CMSampleBufferCreate(
+            allocator: nil, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil, formatDescription: pcm.format.formatDescription,
+            sampleCount: CMItemCount(pcm.frameLength), sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 0,
+            sampleSizeArray: nil, sampleBufferOut: &buffer
+        )
+        guard let buffer else { throw CocoaError(.coderInvalidValue) }
+        CMSampleBufferSetDataBufferFromAudioBufferList(buffer, blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, bufferList: pcm.audioBufferList)
+        CMSampleBufferSetDataReady(buffer)
+        return buffer
+    }
+
     /// A voice file as the recorder names it.
     static func voice(in folder: SessionFolder, start: TimeInterval, seconds: TimeInterval) throws {
         let buffer = tone(seconds: seconds)
@@ -52,12 +70,13 @@ enum Film {
     static var now: TimeInterval { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
 
     /// Films `seconds` of screen that ends now: dark, and light from the middle on.
-    static func screen(in folder: SessionFolder, seconds: TimeInterval, split: Bool = false) async throws -> ScreenNotes {
+    static func screen(in folder: SessionFolder, seconds: TimeInterval, split: Bool = false, sound: Bool = false) async throws -> ScreenNotes {
         let writer = ScreenWriter(folder: folder)
         let start = now - seconds
         for step in 0..<Int(seconds * 10) {
             let at = Double(step) / 10
             try writer.add(picture: picture(gray: at < seconds / 2 ? 40 : 200, at: start + at, split: split))
+            if sound { writer.add(sound: try self.sound(at: start + at)) }
             // The encoder needs a breath; ReplayKit gives it a sixtieth of a second.
             try await Task.sleep(for: .milliseconds(8))
         }
