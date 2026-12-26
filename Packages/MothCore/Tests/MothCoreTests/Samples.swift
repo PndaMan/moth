@@ -27,6 +27,7 @@ enum Samples {
         edit: Edit(
             trim: 0.5...13, strokes: [Stroke(points: [Point(x: 0.3, y: 0.7), Point(x: 0.8, y: 0.7)], from: 5.9)],
             hides: [Hide(x: 0.1, y: 0.05, width: 0.4, height: 0.05)]
-        )
+        ),
+        drawnAt: [5.4]
     )
 }

@@ -10,6 +10,16 @@ enum MothGroup {
     }
 }
 
+/// What he chose in Settings. The screens write it.
+enum Choices {
+    static var store: UserDefaults { MothGroup.container == nil ? .standard : UserDefaults(suiteName: MothGroup.id) ?? .standard }
+
+    /// The language he speaks, or nil if he never chose.
+    static var language: Locale? { store.string(forKey: "language").map(Locale.init(identifier:)) }
+    /// How long films stay on the phone. 0 is for good.
+    static var keepDays: Int { store.object(forKey: "keepDays") as? Int ?? 30 }
+}
+
 /// Where one recording's pieces live while it's being made. Each file has one writer.
 struct SessionFolder: Sendable, Hashable {
     let url: URL

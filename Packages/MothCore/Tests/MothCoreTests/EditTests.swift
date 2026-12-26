@@ -25,6 +25,13 @@ import Testing
         #expect(burned.events.map(\.title) == ["Low Tide", "/albums/{id}", "Track list failed to load", "/covers/{id}"])
         #expect(burned.events[0].at == 0)
         #expect(burned.bug.quote == "It’s just blank")
+        #expect(abs((burned.drawnAt?.first ?? 0) - 0.9) < 0.0001 && burned.drawnAt?.count == 1)
+        // Sending again burns nothing twice and forgets nothing.
+        #expect(burned.burned().drawnAt == burned.drawnAt)
+        recording.edit.trim = 7...12
+        #expect(recording.burned().drawnAt == [0])
+        recording.edit.trim = 1...5
+        #expect(recording.burned().drawnAt == [])
     }
 
     /// Cutting the sentence out of the video takes it off the card too.

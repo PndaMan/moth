@@ -57,7 +57,7 @@ enum Transcriber {
     }
 
     private static func locale(_ supported: (Locale) async -> Locale?) async -> Locale? {
-        for wanted in order(for: .current) {
+        for wanted in order(for: Choices.language ?? .current) {
             if let found = await supported(wanted) { return found }
         }
         return nil

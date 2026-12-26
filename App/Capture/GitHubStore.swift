@@ -27,8 +27,6 @@ import UIKit
     @ObservationIgnored private var sending: [UUID: (edit: Edit, work: Task<Void, any Error>)] = [:]
     @ObservationIgnored private var isRetrying = false
     @ObservationIgnored private let list: URL
-    /// Films are kept this long; GitHub keeps them for good.
-    @ObservationIgnored var keepDays = 30
 
     init(drafts: Drafts = Drafts(), films: Films = Films(), transport: any Transport = URLSessionTransport(), token: String? = TokenVault.read()) {
         self.drafts = drafts
@@ -66,7 +64,7 @@ import UIKit
     }
 
     func refresh() async {
-        films.clean(olderThan: keepDays)
+        if Choices.keepDays > 0 { films.clean(olderThan: Choices.keepDays) }
         defer { show() }
         guard token != nil else { return }
         defer { retry() }
@@ -101,7 +99,6 @@ import UIKit
             _ = await old.work.result
             mayExist = true
         }
-        guard token != nil else { throw GitHubError.signedOut }
         var draft = recording
         draft.bug.id = max(draft.bug.id, drafts.load(id)?.bug.id ?? 0)
         draft.bug.state = .draft
@@ -113,6 +110,11 @@ import UIKit
         try drafts.save(draft)
         mayExist = mayExist || drafts.wantsSending(id)
         drafts.setWantsSending(id)
+        // His edit is safe, and it goes out by itself once he has connected GitHub.
+        guard token != nil else {
+            show()
+            throw GitHubError.signedOut
+        }
         progress[id] = 0
         failed[id] = nil
         show()
