@@ -270,7 +270,7 @@ class Report(unittest.TestCase):
         self.assertIn("names the problem", report)
 
     def test_a_silent_recording_still_has_pictures(self):
-        report = self.report(lambda r: r.update(events=[], words=[], edit={}))
+        report = self.report(lambda r: r.update(events=[], words=[], drawnAt=None))
         self.assertEqual(report.count("nothing stood out"), 4)
 
 
@@ -307,7 +307,7 @@ class Pieces(unittest.TestCase):
 
     def test_never_too_many_pictures(self):
         events = [{"kind": "log", "level": "error", "title": str(i), "at": i} for i in range(60)]
-        moments = moth.key_moments({"bug": {"quote": ""}, "words": [], "events": events, "edit": {}}, 60)
+        moments = moth.key_moments({"bug": {"quote": ""}, "words": [], "events": events}, 60)
         self.assertEqual(len(moments), moth.MOST_PICTURES)
 
     def test_recordings_stay_out_of_repositories(self):
