@@ -36,21 +36,33 @@ public enum BugState: String, Codable, Sendable, CaseIterable {
     case draft, sending, sent, fixing, fixed, done
 }
 
-/// What an agent says once a bug is fixed.
+/// What an agent says about a bug it took on.
 public struct Fix: Codable, Sendable, Hashable {
-    /// One plain sentence.
+    /// What changed, in one plain sentence. Empty while it isn't fixed.
     public var summary: String
+    /// What broke it, in one plain sentence. Can come before the fix does.
+    public var cause: String
+    /// A picture of the same screen with the fix, as a path in the bugs repository.
+    public var after: String?
     public var pullRequest: URL?
     public var build: String?
-    /// One plain sentence: what broke it.
-    public var cause: String = ""
-    /// Path of a picture of the fixed screen in moth-bugs.
-    public var after: String?
 
-    public init(summary: String, pullRequest: URL? = nil, build: String? = nil) {
+    public init(summary: String, cause: String = "", after: String? = nil, pullRequest: URL? = nil, build: String? = nil) {
         self.summary = summary
+        self.cause = cause
+        self.after = after
         self.pullRequest = pullRequest
         self.build = build
+    }
+
+    /// Lists saved before `cause` existed still open.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        summary = try values.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        cause = try values.decodeIfPresent(String.self, forKey: .cause) ?? ""
+        after = try values.decodeIfPresent(String.self, forKey: .after)
+        pullRequest = try values.decodeIfPresent(URL.self, forKey: .pullRequest)
+        build = try values.decodeIfPresent(String.self, forKey: .build)
     }
 }
 
