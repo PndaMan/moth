@@ -1,28 +1,34 @@
-import MothCore
 import SwiftUI
 
-/// Placeholder so the engine builds and tests. The screens replace this file.
-@main struct MothApp: App {
-    @State private var recorder = MothRecorder.shared
+@main
+struct MothApp: App {
+    @State private var model = MothModel(services: Self.services)
 
     var body: some Scene {
         WindowGroup {
-            EngineCheck(recorder: recorder)
-                .onOpenURL { recorder.open($0) }
+            #if DEBUG
+            if let screen = UserDefaults.standard.string(forKey: "screen") {
+                DemoScreen(name: screen)
+            } else {
+                root
+            }
+            #else
+            root
+            #endif
         }
     }
-}
 
-private struct EngineCheck: View {
-    var recorder: MothRecorder
+    private var root: some View {
+        RootView(model: model).onOpenURL { model.services.open($0) }
+    }
 
-    var body: some View {
-        VStack(spacing: 24) {
-            Text(String(describing: recorder.phase).prefix(80))
-            ProgressView(value: Double(recorder.level))
-            Button("Record") { Task { await recorder.listen(again: nil) } }
-            Button("Stop") { Task { await recorder.stop() } }
+    private static var services: Services {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-demo") {
+            Keep.defaults.set(!ProcessInfo.processInfo.arguments.contains("-new"), forKey: Keep.ready)
+            return .demo()
         }
-        .padding()
+        #endif
+        return .live()
     }
 }
