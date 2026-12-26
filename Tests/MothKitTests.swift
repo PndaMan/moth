@@ -30,10 +30,16 @@ import Testing
         MothKit.screen("Albums")
         Logger(subsystem: "com.pndaman.test", category: "page").error("Track list failed to load")
         Logger(subsystem: "com.pndaman.test", category: "calls").error("GET /albums")
-        try await Task.sleep(for: .milliseconds(1500))
+        // The last call is written down a quarter of a second after it ended.
+        try await Task.sleep(for: .milliseconds(1000))
         Hub.shared.turn(on: false)
         MothKit.log("after")
-        try await Task.sleep(for: .milliseconds(1000))
+        // A simulator's log can take seconds to read.
+        for _ in 0..<60 {
+            let heard = await listener.heard
+            if heard.contains(where: { $0.title == "Track list failed to load" }) { break }
+            try await Task.sleep(for: .milliseconds(250))
+        }
         let events = await listener.stop().map(\.event)
         let calls = events.filter { $0.kind == .network }
         #expect(!events.contains { $0.title == "after" })
