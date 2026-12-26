@@ -14,6 +14,8 @@ import UIKit
 
     @ObservationIgnored private var session: Session?
     @ObservationIgnored private var isRecovering = false
+    /// Folders on their way out. The broadcast still ends properly in there, and that mustn't look like a find.
+    @ObservationIgnored private var leaving: Set<String> = []
     @ObservationIgnored private let drafts: Drafts
     @ObservationIgnored private let engine: CaptureEngines.Make
     /// Where recordings are made. The App Group, or on iOS 27 anywhere.
@@ -192,11 +194,13 @@ import UIKit
     private func close(_ session: Session, removing: Bool) {
         if self.session === session { self.session = nil }
         session.engine?.onEvent = nil
-        let engine = session.engine, listener = session.listener
+        let engine = session.engine, listener = session.listener, name = session.folder.url.lastPathComponent
+        if removing { leaving.insert(name) }
         Task {
             _ = await listener?.stop()
             await engine?.stop()
             if removing { session.folder.remove() }
+            leaving.remove(name)
         }
         session.voice?.stop()
         session.wave.end(ready: false)
@@ -272,12 +276,12 @@ import UIKit
         let names = (try? FileManager.default.contentsOfDirectory(atPath: SessionFolder.root(in: container).path())) ?? []
         for name in names {
             let folder = SessionFolder(url: SessionFolder.root(in: container).appending(path: name, directoryHint: .isDirectory))
-            guard session?.folder.url.lastPathComponent != name else { continue }
+            guard session?.folder.url.lastPathComponent != name, !leaving.contains(name) else { continue }
             // Still being written? The extension touches its film every two seconds.
             let touched = (try? FileManager.default.attributesOfItem(atPath: folder.screen.path())[.modificationDate]) as? Date
             if ScreenNotes.read(folder)?.finished != true, let touched, touched.timeIntervalSinceNow > -10 { continue }
             guard await BroadcastEngine.rescue(folder) else {
-                if session?.folder.url.lastPathComponent != name { folder.remove() }
+                if session?.folder.url.lastPathComponent != name, !leaving.contains(name) { folder.remove() }
                 continue
             }
             let start = StartNote.read(folder)
