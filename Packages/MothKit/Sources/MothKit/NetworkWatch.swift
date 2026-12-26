@@ -115,7 +115,7 @@ enum NetworkWatch {
                 let name = NSStringFromSelector(method_getName(method)).lowercased()
                 guard name.hasSuffix(":completionhandler:"), name.contains("datataskwith") || name.contains("uploadtaskwith"),
                       takesObjects(method) else { continue }
-                detour(method); print("PROBE \(name)")
+                detour(method)
             }
         }
     }
@@ -159,7 +159,6 @@ enum NetworkWatch {
     private static func listening(_ completion: Completion?) -> Completion? {
         guard Hub.shared.isOn, let completion else { return completion }
         return { data, response, error in
-            print("PROBE got \(data?.count ?? -1) \((response as? HTTPURLResponse)?.statusCode ?? -1)")
             if let data { MothKit.contents(data, of: response) }
             completion(data, response, error)
         }
@@ -208,7 +207,6 @@ enum NetworkWatch {
         func take(_ task: URLSessionTask, _ response: HTTPURLResponse?) -> Data? {
             guard let response else { return nil }
             return lock.withLock {
-                print("PROBE take \(contents.count) \(response.url as Any) \(contents.map { $0.response.url as Any })")
                 let index = contents.lastIndex { $0.response === response }
                     ?? contents.lastIndex { $0.response.url == response.url && $0.response.statusCode == response.statusCode }
                 return index.map { contents.remove(at: $0).data }
