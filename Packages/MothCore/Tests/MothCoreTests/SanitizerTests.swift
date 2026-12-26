@@ -93,6 +93,7 @@ import Testing
         "The request timed out.", "2026-12-26 20:05:33 done", "iPhone18,2", "build 0.1.0 (57)",
         "basic functionality works", "password is wrong", "session expired", "applicationDidFinishLaunchingWithOptions",
         "https://api.example.com/albums", "code: TRACKS_EMPTY",
+        #"{"error" : "track list is empty"}"#, "the list is empty, try again", "the page is wrong now",
     ]) func keepsWhatHelps(_ text: String) {
         #expect(Sanitizer.text(text) == text)
     }
@@ -108,6 +109,8 @@ import Testing
         #expect(nested["Refresh_Token"] as? String == "hidden")
         #expect(nested["ok"] as? Bool == true)
         #expect(nested["count"] as? Int == 3)
+        // Moth looks over it once more before it's sent.
+        #expect(Sanitizer.text(clean) == clean)
     }
 
     @Test(arguments: [

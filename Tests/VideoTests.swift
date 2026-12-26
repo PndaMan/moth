@@ -62,6 +62,21 @@ import Testing
         #expect(try await Film.color(sent, x: 0.5, y: 0.5, at: 4.6).r > 160)
     }
 
+    /// Half a second of sound got lost: the words after it must not slide forward.
+    @Test func lostSoundStartsANewPiece() throws {
+        let folder = try Film.folder()
+        let writer = PieceWriter(folder: folder.url) { _ in }
+        let buffer = Film.tone(seconds: 0.1)
+        for start in [100, 100.1, 100.2, 100.8, 100.9] {
+            writer.write(buffer, AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: start)))
+        }
+        writer.close()
+        writer.write(buffer, AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: 101)))
+        let pieces = VoiceRecorder.pieces(in: folder.url)
+        #expect(pieces.map { ($0.start * 10).rounded() } == [1000, 1008])
+        #expect(pieces.map { ($0.duration * 10).rounded() } == [3, 2])
+    }
+
     @Test func burnsTheEditIn() async throws {
         let folder = try Film.folder()
         let notes = try await Film.screen(in: folder, seconds: 4, split: true)

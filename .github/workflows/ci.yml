@@ -68,7 +68,12 @@ jobs:
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 90 -maximum-test-execution-time-allowance 120 \
             -derivedDataPath .dd -resultBundlePath result.xcresult 2>&1 | tee test.log \
-            | grep -vE '^\s*$|Test (case|suite).*(started|passed)|^[◇✔]' | tail -n 200
+            | { grep -E '^(✘|↳)|error:|\*\*|Test run with' || true; }
+      - name: What failed
+        if: failure()
+        run: |
+          tail -n 40 test.log | cut -c1-400 || true
+          grep -A6 -E '✘|error:|Fatal|crash|Restarting' test.log build.log | cut -c1-600 | tail -n 150 || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

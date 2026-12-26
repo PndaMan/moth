@@ -192,11 +192,13 @@ final class LogWatch {
     private let skipping: Set<String>
     private var last = Date.now.addingTimeInterval(-0.5)
     private var seen: Set<Int> = []
+    /// Apple's frameworks log hundreds of lines a second in every app. Left in, one read can take ten seconds.
+    private let ours = NSPredicate(format: "NOT (subsystem BEGINSWITH 'com.apple.')")
 
     init(skipping: Set<String> = []) { self.skipping = skipping }
 
     func collect(_ found: (Event) -> Void) {
-        guard let store, let entries = try? store.getEntries(at: store.position(date: last)) else { return }
+        guard let store, let entries = try? store.getEntries(at: store.position(date: last), matching: ours) else { return }
         let now = Date.now, host = LinkPlace.hostTime
         var newest = last, atNewest: Set<Int> = []
         for case let entry as OSLogEntryLog in entries where entry.date >= last {
@@ -208,7 +210,6 @@ final class LogWatch {
             if seen.contains(mark) { atNewest.insert(mark); continue }
             if entry.date > newest { (newest, atNewest) = (entry.date, []) }
             if entry.date == newest { atNewest.insert(mark) }
-            // Apple's frameworks log hundreds of lines a second in every app.
             guard !skipping.contains(entry.category), !entry.subsystem.hasPrefix("com.apple."), !entry.subsystem.isEmpty || entry.sender == ProcessInfo.processInfo.processName else { continue }
             let level: MothKit.Level = switch entry.level {
             case .debug: .debug
