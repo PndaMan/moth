@@ -158,6 +158,8 @@ import UIKit
         defer { background.end() }
         session.voice?.stop()
         level = 0
+        // The other app sends every few hundred milliseconds, so what happened last is still on its way.
+        if session.listener != nil { try? await Task.sleep(for: .milliseconds(600)) }
         let told = await session.listener?.stop().map { Told(app: $0.app, event: $0.event) } ?? []
         Told.write(told, to: session.folder)
         if UIApplication.shared.applicationState == .background {
