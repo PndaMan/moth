@@ -75,8 +75,8 @@ public struct GitHub: Sendable {
             bugs += issues.compactMap(\.bug)
             if issues.count < 100 { break }
         }
-        // Only what he still has to check needs its comments now.
-        let waiting = bugs.indices.filter { bugs[$0].state == .fixed }
+        // What's done needs no comments any more, and there are ever more of those.
+        let waiting = bugs.indices.filter { [.sent, .fixing, .fixed].contains(bugs[$0].state) }
         let fixes = try await withThrowingTaskGroup(of: (Int, Fix?).self) { group in
             for index in waiting {
                 let number = bugs[index].id
@@ -97,6 +97,18 @@ public struct GitHub: Sendable {
             if comments.count < 100 { break }
         }
         return found
+    }
+
+    /// The picture of the fixed screen, or nil if the fix has none.
+    public func picture(of fix: Fix, to target: URL) async throws -> URL? {
+        guard let path = fix.after, IssueText.isPicture(path) else { return nil }
+        var request = try request("GET", "https://api.github.com/repos/\(owner)/\(repository)/contents/\(path)")
+        request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await transport.send(request)
+        if response.statusCode == 404 { return nil }
+        try check(response, data)
+        try data.write(to: target, options: .atomic)
+        return target
     }
 
     /// The recording of a sent bug. `video` is where the film should go.
@@ -414,9 +426,21 @@ public enum IssueText {
         return facts
     }
 
+    /// `after/12.png` and nothing else, so a comment can't point the phone at another file.
+    static func isPicture(_ path: String) -> Bool {
+        let name = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard name.count == 2, name[0] == "after", name[1].hasSuffix(".png") else { return false }
+        let number = name[1].dropLast(4)
+        return !number.isEmpty && number.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    private static func sentence(_ text: String?) -> String {
+        String((text ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces).prefix(300))
+    }
+
     /// Reads the last ```` ```moth-fix ```` block in a comment.
     public static func fix(in comment: String) -> Fix? {
-        struct Loose: Decodable { var summary: String; var pullRequest: String?; var build: String? }
+        struct Loose: Decodable { var summary, cause, after, pullRequest, build: String? }
         var result: Fix?, block: [Substring]?
         for line in comment.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -424,9 +448,14 @@ public enum IssueText {
                 if text.hasPrefix("```") {
                     let json = Data(open.joined(separator: "\n").utf8)
                     if let loose = try? JSONDecoder().decode(Loose.self, from: json) {
-                        let summary = loose.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let summary = sentence(loose.summary), cause = sentence(loose.cause)
                         let link = loose.pullRequest.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" && $0.host() == "github.com" ? $0 : nil }
-                        if !summary.isEmpty { result = Fix(summary: String(summary.prefix(300)), pullRequest: link, build: loose.build) }
+                        if !summary.isEmpty || !cause.isEmpty {
+                            result = Fix(
+                                summary: summary, cause: cause, after: loose.after.flatMap { isPicture($0) ? $0 : nil },
+                                pullRequest: link, build: loose.build
+                            )
+                        }
                     }
                     block = nil
                 } else {
