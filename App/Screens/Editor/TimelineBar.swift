@@ -62,7 +62,7 @@ struct TimelineBar: View {
         .overlay(alignment: .topLeading) {
             if let grip { bubble(grip, width) }
         }
-        .contentShape(.rect.inset(by: -Self.handle))
+        .contentShape(Rectangle().inset(by: -Self.handle))
         .gesture(drag(width))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Timeline")

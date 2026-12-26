@@ -157,7 +157,7 @@ struct BugPage: View {
             .gesture(pulling(page))
 
             VStack(spacing: 0) {
-                TabStrip(tabs: BugTab.allCases, selection: $tab, title: \.title, trouble: trouble)
+                TabStrip(tabs: BugTab.allCases, selection: $tab, title: { $0.title }, trouble: { trouble($0) })
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
                 content.frame(maxHeight: .infinity)
@@ -258,7 +258,7 @@ struct BugPage: View {
             withAnimation(.easeOut(duration: 0.3)) { load = .ready(recording, playback) }
             if image == nil { image = await Thumbs.shared.make(for: bug.localID, video: url, at: recording.moment) }
             playback.seek(to: min(recording.moment, playback.duration))
-            await playback.load(frames: 0, bars: 1)
+            await playback.load(timeline: false)
         } catch is CancellationError {
         } catch {
             withAnimation(.easeOut(duration: 0.3)) { load = .failed }

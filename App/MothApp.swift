@@ -7,7 +7,7 @@ struct MothApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if let screen = UserDefaults.standard.string(forKey: "screen") {
+            if let screen = Self.screen {
                 DemoScreen(name: screen)
             } else {
                 root
@@ -21,6 +21,15 @@ struct MothApp: App {
     private var root: some View {
         RootView(model: model).onOpenURL { model.services.open($0) }
     }
+
+    #if DEBUG
+    /// -screen <name>
+    private static var screen: String? {
+        let words = ProcessInfo.processInfo.arguments
+        guard let flag = words.firstIndex(of: "-screen"), flag + 1 < words.count else { return nil }
+        return words[flag + 1]
+    }
+    #endif
 
     private static var services: Services {
         #if DEBUG

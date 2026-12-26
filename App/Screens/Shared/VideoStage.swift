@@ -53,12 +53,13 @@ struct MarkedVideo: View {
     var edit: Edit
 
     var body: some View {
+        let time = playback.time
         GeometryReader { space in
             let fit = VideoFit(video: playback.size, box: space.size)
             ZStack(alignment: .topLeading) {
                 PlayerSurface(player: playback.player, fills: fit.fills)
                 HideLayer(hides: edit.hides, rect: fit.rect)
-                StrokeLayer(strokes: edit.strokes, time: playback.time, rect: fit.rect)
+                StrokeLayer(strokes: edit.strokes, time: time, rect: fit.rect)
             }
         }
         .accessibilityElement(children: .ignore)

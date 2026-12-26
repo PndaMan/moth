@@ -35,13 +35,23 @@ import SwiftUI
         Task { await recorder.listen(again: bug) }
     }
 
+    /// Between pressing Send and the store having its own copy.
+    private(set) var handingOver = false
+
     func send(_ recording: Recording, video: URL) {
         leaving = .sent
+        handingOver = true
         // The editor closes at once. A failed upload shows on the bug itself, with a way to retry.
         Task {
             await Thumbs.shared.make(for: recording.bug.localID, video: video, at: recording.moment)
             let sending = Task { try await store.send(recording, video: video) }
-            await untilListed(recording.bug.localID)
+            guard await listed(recording.bug.localID) else {
+                // The store never took it. Keep the editor open: this is the only copy.
+                handingOver = false
+                toast = Toast(kind: .trouble, text: "Not sent")
+                return
+            }
+            handingOver = false
             recorder.discard()
             path = NavigationPath()
             do {
@@ -83,11 +93,12 @@ import SwiftUI
     }
 
     /// The store takes its own copy of the video before it lists the bug, so wait for that before letting go of ours.
-    private func untilListed(_ id: UUID) async {
+    private func listed(_ id: UUID) async -> Bool {
         for _ in 0..<100 {
-            if store.bugs.contains(where: { $0.localID == id }) { return }
+            if store.bugs.contains(where: { $0.localID == id }) { return true }
             try? await Task.sleep(for: .milliseconds(50))
         }
+        return false
     }
 }
 

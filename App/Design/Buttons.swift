@@ -86,8 +86,8 @@ struct RoundButton: View {
 struct TabStrip<Tab: Hashable & Identifiable>: View {
     var tabs: [Tab]
     @Binding var selection: Tab
-    var title: (Tab) -> LocalizedStringKey
-    var trouble: (Tab) -> Bool = { _ in false }
+    var title: @MainActor (Tab) -> LocalizedStringKey
+    var trouble: @MainActor (Tab) -> Bool = { _ in false }
     @Namespace private var space
 
     var body: some View {

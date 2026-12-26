@@ -24,7 +24,7 @@ import SwiftUI
 }
 
 /// Settings both sides read.
-enum Keep {
+@MainActor enum Keep {
     static let defaults = UserDefaults(suiteName: "group.com.pndaman.moth") ?? .standard
     static let days = "keepDays"
     static let language = "language"

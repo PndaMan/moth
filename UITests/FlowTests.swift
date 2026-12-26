@@ -5,7 +5,7 @@ import XCTest
     private func start(_ extra: String...) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-demo"] + extra
+        app.launchArguments = extra + ["-demo"]
         app.launch()
         return app
     }

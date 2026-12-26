@@ -98,7 +98,7 @@ private struct GuidePhone: View {
                     .overlay(Halo(shape: Circle()))
                 Spacer()
             }
-            controls(moth: false).padding(.top, 8)
+            controls.padding(.top, 8)
         }
         .padding(.top, 14)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -106,7 +106,7 @@ private struct GuidePhone: View {
 
     private var editing: some View {
         VStack {
-            controls(moth: false).padding(.top, 30).opacity(0.5)
+            controls.padding(.top, 30).opacity(0.5)
             Spacer()
             Label("Add a Control", systemImage: "plus")
                 .font(.system(size: 11, weight: .semibold))
@@ -136,14 +136,10 @@ private struct GuidePhone: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private func controls(moth: Bool) -> some View {
-        Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-            GridRow { tile(.white.opacity(0.2)); tile(.white.opacity(0.2)) }.frame(height: 68)
-            GridRow {
-                HStack(spacing: 10) { tile(.white.opacity(0.2)); tile(.white.opacity(0.2)) }
-                HStack(spacing: 10) { tile(.white.opacity(0.2)); tile(.white.opacity(0.2)) }
-            }
-            .frame(height: 68)
+    private var controls: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) { ForEach(0..<2, id: \.self) { _ in tile(.white.opacity(0.2)) } }.frame(height: 68)
+            HStack(spacing: 10) { ForEach(0..<4, id: \.self) { _ in tile(.white.opacity(0.2)) } }.frame(height: 68)
         }
     }
 

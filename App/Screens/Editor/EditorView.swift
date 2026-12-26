@@ -3,22 +3,37 @@ import SwiftUI
 
 /// The recording, filling the screen. Send it as it is, or trim, draw and hide first.
 struct EditorView: View {
+    let recording: Recording
+    let video: URL
+    var time: TimeInterval?
+    var tool = EditorTool.trim
+    @State private var editor: EditorModel?
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let editor { EditorScreen(editor: editor, video: video) }
+        }
+        // Made here and not in init, or every redraw above would open another player.
+        .onAppear {
+            guard editor == nil else { return }
+            let fresh = EditorModel(recording: recording, video: video)
+            fresh.tool = tool
+            // Opens on the moment the bug shows, not on a first second where nothing happens.
+            fresh.playback.seek(to: time ?? recording.moment)
+            editor = fresh
+        }
+    }
+}
+
+private struct EditorScreen: View {
     @Environment(MothModel.self) private var model
-    @State private var editor: EditorModel
+    let editor: EditorModel
+    let video: URL
     @State private var asking = false
     @State private var naming = false
     @State private var name = ""
-    @State private var sent = false
-    let video: URL
-
-    init(recording: Recording, video: URL, at time: TimeInterval? = nil, tool: EditorTool = .trim) {
-        self.video = video
-        let editor = EditorModel(recording: recording, video: video)
-        editor.tool = tool
-        // Opens on the moment the bug shows, not on a first second where nothing happens.
-        editor.playback.seek(to: time ?? recording.moment)
-        _editor = State(initialValue: editor)
-    }
+    @State private var sends = 0
 
     var body: some View {
         ZStack {
@@ -34,7 +49,7 @@ struct EditorView: View {
         .persistentSystemOverlays(editor.marking ? .hidden : .automatic)
         .task { await editor.playback.load() }
         .onDisappear { editor.playback.close() }
-        .sensoryFeedback(.success, trigger: sent)
+        .sensoryFeedback(.success, trigger: sends)
         .sensoryFeedback(.impact(weight: .light), trigger: editor.edit.strokes.count + editor.edit.hides.count)
         .alert("App", isPresented: $naming) {
             TextField("Name", text: $name)
@@ -62,7 +77,6 @@ struct EditorView: View {
         .ignoresSafeArea()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Video")
-        .accessibilityValue(editor.phrases.at(editor.playback.time)?.text ?? "")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { editor.playback.toggle() }
     }
@@ -82,7 +96,7 @@ struct EditorView: View {
             topBar.padding(.horizontal, 16)
             Spacer(minLength: 0)
             VStack(spacing: 14) {
-                CaptionView(phrases: editor.phrases, time: editor.playback.time)
+                CaptionView(phrases: editor.phrases, playback: editor.playback)
                     .padding(.horizontal, 24)
                 TimelineBar(editor: editor)
                 tools
@@ -114,7 +128,7 @@ struct EditorView: View {
                 Spacer(minLength: 0)
                 Button("Send", action: send)
                     .buttonStyle(.mainSmall)
-                    .disabled(sent)
+                    .disabled(model.handingOver)
             }
         }
     }
@@ -174,7 +188,7 @@ struct EditorView: View {
     }
 
     private func send() {
-        sent = true
+        sends += 1
         editor.playback.pause()
         model.send(editor.recording, video: video)
     }
@@ -223,7 +237,8 @@ private struct MarkLayer: View {
 /// What he said at this moment. Words light up as they are spoken.
 struct CaptionView: View {
     var phrases: [Phrase]
-    var time: TimeInterval
+    var playback: Playback
+    private var time: TimeInterval { playback.time }
 
     var body: some View {
         ZStack {

@@ -31,7 +31,7 @@ import UIKit
     }
 
     /// Reads the real length and shape, then the pictures and the voice for the timeline.
-    func load(frames count: Int = 9, bars: Int = 56) async {
+    func load(timeline: Bool = true) async {
         let asset = AVURLAsset(url: url)
         if let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0 {
             if range.upperBound >= duration - 0.05 { range = min(range.lowerBound, seconds)...seconds }
@@ -42,8 +42,9 @@ import UIKit
             let box = CGRect(origin: .zero, size: natural).applying(turn)
             if box.width > 0, box.height > 0 { size = box.size }
         }
-        async let levels = VoiceReader.levels(of: url, bars: bars)
-        async let pictures = Self.pictures(of: url, duration: duration, count: count)
+        guard timeline else { return }
+        async let levels = VoiceReader.levels(of: url, bars: 56)
+        async let pictures = Self.pictures(of: url, duration: duration, count: 9)
         wave = await levels
         frames = await pictures
     }
@@ -87,7 +88,7 @@ import UIKit
         let safe = CMTime(seconds: min(spot, max(0, duration - 0.04)), preferredTimescale: 600)
         let slack = CMTime(value: 1, timescale: 60)
         player.seek(to: safe, toleranceBefore: slack, toleranceAfter: slack) { [weak self] _ in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.seeking = false
                 if self.target != nil { self.chase() }
