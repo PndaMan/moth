@@ -13,7 +13,11 @@ import Testing
         let key = Data(repeating: 4, count: 32)
         let listener = LinkListener(key: key, port: 0)
         let port = try await listener.start()
+<<<<<<< HEAD
         MothKit.begin(key: key, app: LinkApp(name: "delune", bundle: "b", version: "1", build: "2"), skipping: ["calls"], port: port)
+=======
+        MothKit.begin(key: key, app: LinkApp(name: "delune", bundle: "b", version: "1", build: "2"), skipping: ["calls"], port: port, watching: false)
+>>>>>>> engine/mothkit
         Hub.shared.turn(on: true)
         try await Task.sleep(for: .milliseconds(300))
 
@@ -39,7 +43,11 @@ import Testing
         #expect(!events.contains { $0.title == "after" })
         #expect(!"\(events)".contains("hunter2") && !"\(events)".contains("tk1"), "\(events)")
 
+<<<<<<< HEAD
         let good = try #require(calls.first { $0.title == "/albums/{id}?secret" || $0.title.hasPrefix("/albums/{id}") })
+=======
+        let good = try #require(calls.first { $0.title == "/albums/{id}?secret" }, "\(events.map(\.title))")
+>>>>>>> engine/mothkit
         #expect(good.status == 200 && good.detail == nil && (good.ms ?? -1) >= 0)
         let handler = try #require(calls.first { $0.title == "/fail/handler" })
         #expect(handler.status == 500 && handler.detail?.contains("track list is empty") == true)

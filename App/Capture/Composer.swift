@@ -30,12 +30,19 @@ enum Composer {
         }
         out.preferredTransform = try await picture.load(.preferredTransform)
         let range = try await picture.load(.timeRange)
-        let length = min(range.duration, time(line.duration - line.held))
+        let wanted = time(line.duration - line.held)
+        let length = min(range.duration, wanted)
         let held = time(line.held)
+        let frame = CMTime(value: 1, timescale: 60)
         try out.insertTimeRange(CMTimeRange(start: range.start, duration: length), of: picture, at: .zero)
+        // The film ends with the last change on the screen. If he went on talking over it, it stays up until he stopped.
+        let missing = wanted - length
+        if missing > frame, length > frame {
+            try out.insertTimeRange(CMTimeRange(start: range.start + length - frame, duration: frame), of: picture, at: length)
+            out.scaleTimeRange(CMTimeRange(start: length, duration: frame), toDuration: missing)
+        }
         if held > .zero {
             // The first frame, for as long as he talked before the screen was on.
-            let frame = CMTime(value: 1, timescale: 60)
             try out.insertTimeRange(CMTimeRange(start: range.start, duration: frame), of: picture, at: .zero)
             out.scaleTimeRange(CMTimeRange(start: .zero, duration: frame), toDuration: held)
         }

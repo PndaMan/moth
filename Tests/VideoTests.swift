@@ -10,7 +10,8 @@ import Testing
         #expect(notes.finished && notes.problem == nil)
         #expect(abs(notes.duration - 3) < 0.7)
         let asset = AVURLAsset(url: folder.screen)
-        #expect(abs(try await asset.load(.duration).seconds - notes.duration) < 0.3)
+        // Up to the last change on the screen; the rest is for the composer.
+        #expect(try await asset.load(.duration).seconds > 2.8)
         #expect(try await Film.color(folder.screen, x: 0.5, y: 0.5, at: 0.5).r < 90)
         #expect(try await Film.color(folder.screen, x: 0.5, y: 0.5, at: 2.5).r > 160)
     }
