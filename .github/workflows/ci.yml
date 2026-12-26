@@ -65,12 +65,9 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild test-without-building -project Moth.xcodeproj -scheme Moth -destination "id=$DEVICE" \
-<<<<<<< HEAD
             -parallel-testing-enabled NO \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 90 -maximum-test-execution-time-allowance 120 -derivedDataPath .dd -resultBundlePath result.xcresult 2>&1 | tee test.log \
-=======
-            -parallel-testing-enabled NO -derivedDataPath .dd -resultBundlePath result.xcresult 2>&1 | tee test.log \
->>>>>>> engine/mothkit
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 90 -maximum-test-execution-time-allowance 120 \
+            -derivedDataPath .dd -resultBundlePath result.xcresult 2>&1 | tee test.log \
             | grep -vE '^\s*$|Test (case|suite).*(started|passed)|^[◇✔]' | tail -n 200
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
