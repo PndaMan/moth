@@ -13,7 +13,7 @@ struct RootView: View {
                 recorder
             } else {
                 SetupView { withAnimation(.smooth) { ready = true } }
-                    .transition(.asymmetric(insertion: .identity, removal: .opacity.combined(with: .scale(1.06))))
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity.combined(with: .scale(scale: 1.06))))
             }
         }
         .toast($model.toast)
@@ -45,7 +45,7 @@ struct RootView: View {
             case .ready(let recording, let url):
                 EditorView(recording: recording, video: url)
                     .id(recording.bug.localID)
-                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(1.04)),
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 1.04)),
                                             removal: model.leaving == .sent ? .flyAway : .move(edge: .bottom).combined(with: .opacity)))
             case .failed(let reason):
                 RecordFailedView(reason: reason).transition(.opacity)
