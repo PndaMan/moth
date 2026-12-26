@@ -1,0 +1,39 @@
+# Photographs every screen and walks the flow with a finger. Only when a screen changed.
+name: pictures
+on:
+  pull_request:
+    paths: ["App/Screens/**", "App/Design/**", "App/Demo/**", "App/Assets.xcassets/**", "App/MothApp.swift", "UITests/**", "tools/pictures.sh", ".github/workflows/pictures.yml"]
+  workflow_dispatch:
+concurrency:
+  group: pictures-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  pictures:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Moth.xcodeproj -scheme MothUITests -configuration Debug \
+            -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath .dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E "error:|warning: |BUILD|TEST BUILD" || { tail -40 build.log; exit 1; }
+      - name: Pictures
+        run: tools/pictures.sh .dd/Build/Products/Debug-iphonesimulator/Moth.app pictures
+      - name: Flow
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project Moth.xcodeproj -scheme MothUITests \
+            -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath .dd -resultBundlePath flow.xcresult 2>&1 | grep -E "error:|Test Case|passed|failed|Executed" 
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: |
+            pictures
+            build.log
+            flow.xcresult
+          retention-days: 7

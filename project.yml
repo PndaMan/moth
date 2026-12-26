@@ -165,3 +165,20 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(MOTH_BUNDLE_ID).tests
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Moth.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Moth
         BUNDLE_LOADER: $(TEST_HOST)
+
+  # Walks through the app with a finger, on made-up bugs.
+  MothUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Moth
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: $(MOTH_BUNDLE_ID).uitests
+        TEST_TARGET_NAME: Moth
+    scheme:
+      testTargets:
+        - MothUITests
