@@ -17,8 +17,12 @@ struct BugPage: View {
     @State private var look = 0
     @State private var working = false
 
-    init(bug: Bug, tab: BugTab = .voice, full: Bool = false) {
+    /// Opens scrolled down. Only for pictures.
+    private let atEnd: Bool
+
+    init(bug: Bug, tab: BugTab = .voice, full: Bool = false, atEnd: Bool = false) {
         self.bug = bug
+        self.atEnd = atEnd
         _tab = State(initialValue: tab)
         _full = State(initialValue: full)
     }
@@ -51,6 +55,7 @@ struct BugPage: View {
             }
             .scrollIndicators(.hidden)
             .scrollDisabled(full)
+            .defaultScrollAnchor(atEnd ? .bottom : .top)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, new in
                 scrolled = new
             }

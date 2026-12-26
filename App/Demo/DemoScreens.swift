@@ -9,7 +9,7 @@ struct DemoScreen: View {
     static let all = [
         "setup", "setup-done", "control", "github", "github-wrong", "listening", "recording", "saving", "failed",
         "editor", "editor-trim", "editor-draw", "editor-hide", "before-after", "voice", "network", "logs", "info", "no-logs",
-        "video", "loading", "not-loaded", "settings", "bugs", "bugs-fixing", "bugs-trouble", "bugs-empty", "activity",
+        "video", "scrolled", "loading", "not-loaded", "settings", "bugs", "bugs-fixing", "bugs-trouble", "bugs-empty", "activity",
     ]
 
     var body: some View {
@@ -35,6 +35,7 @@ struct DemoScreen: View {
         case "no-logs": page(Demo.vote, .logs)
         case "before-after": page(Demo.checking)
         case "video": page(Demo.sent, full: true)
+        case "scrolled": page(Demo.checking, .network, atEnd: true)
         case "loading": page(Demo.vote, mood: .slow)
         case "not-loaded": page(Demo.vote, mood: .broken)
         case "settings": NavigationStack { SettingsView(permits: Permits(microphone: .granted, control: true)) }.demo(.demo())
@@ -46,9 +47,9 @@ struct DemoScreen: View {
         }
     }
 
-    private func page(_ clip: Demo.Clip, _ tab: BugTab = .voice, full: Bool = false, mood: DemoStore.Mood = .normal) -> some View {
+    private func page(_ clip: Demo.Clip, _ tab: BugTab = .voice, full: Bool = false, atEnd: Bool = false, mood: DemoStore.Mood = .normal) -> some View {
         NavigationStack(path: .constant([1])) {
-            Color.black.navigationDestination(for: Int.self) { _ in BugPage(bug: clip.recording.bug, tab: tab, full: full) }
+            Color.black.navigationDestination(for: Int.self) { _ in BugPage(bug: clip.recording.bug, tab: tab, full: full, atEnd: atEnd) }
         }
         .demo(.demo(mood))
     }
