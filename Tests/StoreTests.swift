@@ -98,8 +98,15 @@ private actor YesGitHub: Transport {
     }
 
     @Test func needsAToken() async throws {
-        let store = GitHubStore(drafts: Drafts(root: Film.file("drafts")), films: Films(root: Film.file("films")), transport: YesGitHub(), token: nil)
-        let bug = Bug(app: "x", quote: "x", duration: 1, recordedAt: .now)
-        await #expect(throws: GitHubError.signedOut) { try await store.send(Recording(bug: bug), video: Film.file("x")) }
+        let folder = try Film.folder(), drafts = Drafts(root: Film.file("drafts"))
+        _ = try await Film.screen(in: folder, seconds: 1)
+        var (recording, video) = try await MothRecorder.make(folder: folder, told: [], again: nil, at: .now, info: Info(), drafts: drafts)
+        let store = GitHubStore(drafts: drafts, films: Films(root: Film.file("films")), transport: YesGitHub(), token: nil)
+        recording.edit.trim = 0...0.7
+        let edited = recording
+        await #expect(throws: GitHubError.signedOut) { try await store.send(edited, video: video) }
+        // What he changed isn't lost with it.
+        #expect(drafts.load(recording.bug.localID)?.edit == recording.edit)
+        #expect(store.bugs.map(\.state) == [.draft])
     }
 }

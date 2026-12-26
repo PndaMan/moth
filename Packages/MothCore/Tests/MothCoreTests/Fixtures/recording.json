@@ -8,6 +8,9 @@
     "recordedAt" : "2026-12-26T19:04:00Z",
     "state" : "sent"
   },
+  "drawnAt" : [
+    5.4
+  ],
   "edit" : {
     "hides" : [
       {

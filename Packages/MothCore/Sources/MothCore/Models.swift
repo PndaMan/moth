@@ -143,13 +143,16 @@ public struct Recording: Codable, Sendable, Hashable {
     public var events: [Event]
     public var info: Info
     public var edit: Edit
+    /// When he drew, in a video that has the lines in it already. Only says where to look; nothing is drawn from it.
+    public var drawnAt: [TimeInterval]?
 
-    public init(bug: Bug, words: [Word] = [], events: [Event] = [], info: Info = Info(), edit: Edit = Edit()) {
+    public init(bug: Bug, words: [Word] = [], events: [Event] = [], info: Info = Info(), edit: Edit = Edit(), drawnAt: [TimeInterval]? = nil) {
         self.bug = bug
         self.words = words
         self.events = events
         self.info = info
         self.edit = edit
+        self.drawnAt = drawnAt
     }
 }
 

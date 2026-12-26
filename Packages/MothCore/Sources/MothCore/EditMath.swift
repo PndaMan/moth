@@ -62,6 +62,11 @@ extension Recording {
         if copy.words != words, !words.isEmpty, let quote = Quote.pick(from: copy.words), !copy.spoke(bug.quote) {
             copy.bug.quote = quote
         }
+        if !edit.strokes.isEmpty {
+            // A line from before the cut shows from the first moment that's left.
+            copy.drawnAt = edit.strokes.filter { !$0.points.isEmpty && $0.from < kept.upperBound }
+                .map { max($0.from, kept.lowerBound) - kept.lowerBound }.sorted()
+        }
         copy.edit = Edit()
         return copy
     }
