@@ -154,8 +154,8 @@ import UIKit
         phase = .finishing
         session.wave.show(.finishing)
         // He may be in another app, so ask iOS for the time to end this properly.
-        let background = UIApplication.shared.beginBackgroundTask()
-        defer { UIApplication.shared.endBackgroundTask(background) }
+        let background = BackgroundTime()
+        defer { background.end() }
         session.voice?.stop()
         level = 0
         let told = await session.listener?.stop().map { Told(app: $0.app, event: $0.event) } ?? []
@@ -164,7 +164,11 @@ import UIKit
             // Stopped from the red pill. Everything is on disk, and writing his words down needs the app in front, so
             // that waits until he opens it. If iOS closes Moth meanwhile, `recover` does it.
             session.wave.show(.ready)
-            for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).map({ _ in () }) { break }
+            // Long enough for the Live Activity to change; then iOS may put Moth to sleep.
+            try? await Task.sleep(for: .seconds(1))
+            background.end()
+            // Asleep this costs nothing, and it can't miss the moment he comes back.
+            while UIApplication.shared.applicationState == .background { try? await Task.sleep(for: .milliseconds(250)) }
             guard self.session === session else { return }
         }
         do {

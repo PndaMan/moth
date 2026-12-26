@@ -35,6 +35,23 @@ enum PhoneFacts {
     }
 }
 
+/// A little more time from iOS after he leaves Moth. Gives it back when it runs out, or iOS would close the app for it.
+@MainActor final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        id = UIApplication.shared.beginBackgroundTask { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
 /// Which app the bug is in.
 enum AppGuess {
     static let unknown = "Another app"
