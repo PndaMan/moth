@@ -13,6 +13,7 @@ import UIKit
     private(set) var level: Float = 0
 
     @ObservationIgnored private var session: Session?
+    @ObservationIgnored private var isRecovering = false
     @ObservationIgnored private let drafts: Drafts
     @ObservationIgnored private let engine: CaptureEngines.Make
     /// Where recordings are made. The App Group, or on iOS 27 anywhere.
@@ -42,7 +43,14 @@ import UIKit
         self.drafts = drafts
         self.engine = engine
         self.container = container
-        Task { await recover() }
+        // A broadcast can also begin without Moth, from Control Center, or outlive it.
+        Signal.finished.always { [weak self] in Task { @MainActor in await self?.recover() } }
+        Task { [weak self] in
+            await self?.recover()
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).map({ _ in () }) {
+                await self?.recover()
+            }
+        }
     }
 
     // MARK: The three things he can do
@@ -150,7 +158,15 @@ import UIKit
         defer { UIApplication.shared.endBackgroundTask(background) }
         session.voice?.stop()
         level = 0
-        let told = await session.listener?.stop() ?? []
+        let told = await session.listener?.stop().map { Told(app: $0.app, event: $0.event) } ?? []
+        Told.write(told, to: session.folder)
+        if UIApplication.shared.applicationState == .background {
+            // Stopped from the red pill. Everything is on disk, and writing his words down needs the app in front, so
+            // that waits until he opens it. If iOS closes Moth meanwhile, `recover` does it.
+            session.wave.show(.ready)
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).map({ _ in () }) { break }
+            guard self.session === session else { return }
+        }
         do {
             let (recording, video) = try await Self.make(
                 folder: session.folder, told: told, again: session.again, at: session.at, info: PhoneFacts.info(), drafts: drafts
@@ -191,7 +207,7 @@ import UIKit
 
     /// Turns the pieces in a folder into a saved draft.
     nonisolated static func make(
-        folder: SessionFolder, told: [(app: LinkApp, event: Event)], again: Bug?, at: Date, info: Info, drafts: Drafts
+        folder: SessionFolder, told: [Told], again: Bug?, at: Date, info: Info, drafts: Drafts
     ) async throws -> (Recording, URL) {
         guard let notes = ScreenNotes.read(folder), notes.duration > 0 else { throw CocoaError(.fileReadNoSuchFile) }
         var pieces = VoiceRecorder.pieces(in: folder.url)
@@ -244,7 +260,9 @@ import UIKit
 
     /// What a closed or crashed app left behind, and broadcasts started without Moth, become drafts.
     private func recover() async {
-        guard let container = container() else { return }
+        guard let container = container(), !isRecovering else { return }
+        isRecovering = true
+        defer { isRecovering = false }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: SessionFolder.root(in: container).path())) ?? []
         for name in names {
             let folder = SessionFolder(url: SessionFolder.root(in: container).appending(path: name, directoryHint: .isDirectory))
@@ -258,7 +276,7 @@ import UIKit
             }
             let start = StartNote.read(folder)
             if let (recording, video) = try? await Self.make(
-                folder: folder, told: [], again: start?.again, at: start?.at ?? touched ?? .now, info: PhoneFacts.info(), drafts: drafts
+                folder: folder, told: Told.read(folder), again: start?.again, at: start?.at ?? touched ?? .now, info: PhoneFacts.info(), drafts: drafts
             ) {
                 folder.remove()
                 if case .idle = phase { phase = .ready(recording, video) }
@@ -266,6 +284,20 @@ import UIKit
                 folder.remove()
             }
         }
+    }
+}
+
+/// Something another app said, and which one. The time is still on the host clock.
+struct Told: Codable, Sendable {
+    var app: LinkApp
+    var event: Event
+
+    static func write(_ told: [Told], to folder: SessionFolder) {
+        try? JSONEncoder().encode(told).write(to: folder.told, options: .atomic)
+    }
+
+    static func read(_ folder: SessionFolder) -> [Told] {
+        (try? Data(contentsOf: folder.told)).flatMap { try? JSONDecoder().decode([Told].self, from: $0) } ?? []
     }
 }
 
