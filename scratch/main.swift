@@ -1,46 +1,53 @@
-import Foundation
-import ObjectiveC
+import AVFoundation
 func say(_ s: String) { print(s); fflush(stdout) }
-let session = URLSession(configuration: .ephemeral)
-var c: AnyClass? = object_getClass(session)
-typealias Four = @convention(c) (AnyObject, Selector, AnyObject?, AnyObject?) -> AnyObject?
-typealias Five = @convention(c) (AnyObject, Selector, AnyObject?, AnyObject?, AnyObject?) -> AnyObject?
-typealias Six = @convention(c) (AnyObject, Selector, AnyObject?, AnyObject?, AnyObject?, AnyObject?) -> AnyObject?
-while let k = c {
-    var n: UInt32 = 0
-    if let list = class_copyMethodList(k, &n) {
-        for i in 0..<Int(n) {
-            let m = list[i], sel = method_getName(m), name = NSStringFromSelector(sel)
-            guard name.contains("ompletionHandler:"), name.lowercased().contains("task") else { continue }
-            say("\(NSStringFromClass(k)) \(name) \(String(cString: method_getTypeEncoding(m)!))")
-            guard name.lowercased().contains("datatask") else { continue }
-            let imp = method_getImplementation(m)
-            switch method_getNumberOfArguments(m) {
-            case 4:
-                let o = unsafeBitCast(imp, to: Four.self)
-                let b: @convention(block) (AnyObject, AnyObject?, AnyObject?) -> AnyObject? = { s, a, b in say("HIT \(name) handler \(b != nil)"); return o(s, sel, a, b) }
-                method_setImplementation(m, imp_implementationWithBlock(b))
-            case 5:
-                let o = unsafeBitCast(imp, to: Five.self)
-                let b: @convention(block) (AnyObject, AnyObject?, AnyObject?, AnyObject?) -> AnyObject? = { s, a, b, d in say("HIT \(name) handler \(d != nil)"); return o(s, sel, a, b, d) }
-                method_setImplementation(m, imp_implementationWithBlock(b))
-            case 6:
-                let o = unsafeBitCast(imp, to: Six.self)
-                let b: @convention(block) (AnyObject, AnyObject?, AnyObject?, AnyObject?, AnyObject?) -> AnyObject? = { s, a, b, d, e in say("HIT \(name) handler \(e != nil)"); return o(s, sel, a, b, d, e) }
-                method_setImplementation(m, imp_implementationWithBlock(b))
-            default: say("  args \(method_getNumberOfArguments(m))")
-            }
-        }
-        free(list)
-    }
-    c = class_getSuperclass(k)
+func picture(_ gray: UInt8, _ time: Double) -> CMSampleBuffer {
+    var p: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 360, 780, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &p)
+    CVPixelBufferLockBaseAddress(p!, []); memset(CVPixelBufferGetBaseAddress(p!)!, Int32(gray), CVPixelBufferGetBytesPerRow(p!) * 780); CVPixelBufferUnlockBaseAddress(p!, [])
+    var f: CMVideoFormatDescription?; CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: p!, formatDescriptionOut: &f)
+    var t = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(seconds: time, preferredTimescale: 600_000), decodeTimeStamp: .invalid)
+    var b: CMSampleBuffer?; CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: p!, formatDescription: f!, sampleTiming: &t, sampleBufferOut: &b); return b!
 }
-let url = URL(string: "http://127.0.0.1:8123/x")!
-say("-- shared.data(from:)"); _ = try? await URLSession.shared.data(from: url)
-say("-- shared.data(for:)"); _ = try? await URLSession.shared.data(for: URLRequest(url: url))
-say("-- own.data(for:)"); _ = try? await session.data(for: URLRequest(url: url))
-say("-- upload"); _ = try? await session.upload(for: { var r = URLRequest(url: url); r.httpMethod = "POST"; return r }(), from: Data("x".utf8))
-say("-- url handler"); await withCheckedContinuation { (d: CheckedContinuation<Void, Never>) in session.dataTask(with: url) { _, _, _ in d.resume() }.resume() }
-say("-- request handler"); await withCheckedContinuation { (d: CheckedContinuation<Void, Never>) in session.dataTask(with: URLRequest(url: url)) { _, _, _ in d.resume() }.resume() }
-say("-- bytes"); _ = try? await session.bytes(from: url)
+func sound(_ time: Double) -> CMSampleBuffer {
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+    let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800)!; pcm.frameLength = 4800
+    for i in 0..<4800 { pcm.floatChannelData![0][i] = 0.3 * Float(sin(Double(i) * 0.03)) }
+    var t = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48_000), presentationTimeStamp: CMTime(seconds: time, preferredTimescale: 48_000), decodeTimeStamp: .invalid)
+    var b: CMSampleBuffer?
+    CMSampleBufferCreate(allocator: nil, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil, formatDescription: format.formatDescription, sampleCount: 4800, sampleTimingEntryCount: 1, sampleTimingArray: &t, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &b)
+    CMSampleBufferSetDataBufferFromAudioBufferList(b!, blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, bufferList: pcm.audioBufferList); CMSampleBufferSetDataReady(b!); return b!
+}
+func check(_ url: URL, _ name: String) async {
+    let size = (try? FileManager.default.attributesOfItem(atPath: url.path())[.size]) ?? -1
+    let copy = url.deletingPathExtension().appendingPathExtension("copy." + url.pathExtension)
+    try? FileManager.default.copyItem(at: url, to: copy)
+    do { let d = try await AVURLAsset(url: copy).load(.duration).seconds; say("  \(name) size \(size) duration \(d)") } catch { say("  \(name) size \(size) \((error as NSError).code)") }
+    try? FileManager.default.removeItem(at: copy)
+}
+for (type, ext) in [(AVFileType.mov, "mov"), (.mp4, "mp4")] {
+    for mode in ["video only", "silent sound", "with sound"] {
+        for clock in [0.0, 200_000.0] {
+            let url = URL.temporaryDirectory.appending(path: UUID().uuidString + "." + ext)
+            let w = try AVAssetWriter(outputURL: url, fileType: type)
+            w.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
+            let v = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 360, AVVideoHeightKey: 780, AVVideoCompressionPropertiesKey: [AVVideoMaxKeyFrameIntervalDurationKey: 1, AVVideoAllowFrameReorderingKey: false] as [String: Any]])
+            v.expectsMediaDataInRealTime = true; w.add(v)
+            let a = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 2, AVSampleRateKey: 44_100, AVEncoderBitRateKey: 128_000])
+            a.expectsMediaDataInRealTime = true
+            if mode != "video only" { w.add(a) }
+            w.startWriting(); w.startSession(atSourceTime: CMTime(seconds: clock, preferredTimescale: 600_000))
+            say("\(ext) \(mode) \(clock)")
+            var lost = 0
+            for i in 0..<100 {
+                if !v.isReadyForMoreMediaData || !v.append(picture(UInt8(i * 2), clock + Double(i) / 10)) { lost += 1 }
+                if mode == "with sound", a.isReadyForMoreMediaData { a.append(sound(clock + Double(i) / 10)) }
+                try await Task.sleep(for: .milliseconds(12))
+                if i == 59 { try await Task.sleep(for: .milliseconds(500)); await check(url, "after 6 s") }
+            }
+            try await Task.sleep(for: .milliseconds(500))
+            await check(url, "after 10 s, \(lost) lost")
+            w.cancelWriting()
+        }
+    }
+}
 exit(0)
