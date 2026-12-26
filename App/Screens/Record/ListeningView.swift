@@ -10,7 +10,7 @@ struct ListeningView: View {
         GeometryReader { space in
             VStack(spacing: 24) {
                 RestingMoth(size: 84)
-                LiveWave(recorder: model.recorder).frame(width: min(280, space.size.width - 80), height: 68)
+                VoiceMeter(recorder: model.recorder).frame(width: min(280, space.size.width - 80), height: 68)
                 Text("Listening").font(.title2.weight(.bold))
             }
             .frame(maxWidth: .infinity)
@@ -51,7 +51,7 @@ struct RecordingView: View {
             MothTile(size: 84)
             Group {
                 if since != nil {
-                    LiveWave(recorder: model.recorder)
+                    VoiceMeter(recorder: model.recorder)
                 } else {
                     SettlingWave()
                 }
@@ -85,7 +85,7 @@ struct RecordingView: View {
 }
 
 /// Your voice, a moment ago on the left and now on the right.
-struct LiveWave: View {
+struct VoiceMeter: View {
     var recorder: any Recorder
     var bars = 40
     @State private var levels: [Float] = []

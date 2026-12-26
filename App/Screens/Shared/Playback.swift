@@ -125,7 +125,8 @@ enum VoiceReader {
     nonisolated static func levels(of url: URL, bars: Int) async -> [Float] {
         let quiet = [Float](repeating: 0, count: bars)
         let asset = AVURLAsset(url: url)
-        guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+        // A video can also carry the recorded app's own sound. The bars are his voice alone.
+        guard let tracks = try? await asset.loadTracks(withMediaType: .audio), let track = await SoundTracks.voice(in: tracks),
               let length = try? await asset.load(.duration).seconds, length > 0,
               let reader = try? AVAssetReader(asset: asset) else { return quiet }
         let rate = 8000.0
