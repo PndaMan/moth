@@ -1,0 +1,10 @@
+*.xcodeproj
+.build/
+.dd/
+.swiftpm/
+DerivedData/
+Generated/
+xcuserdata/
+.DS_Store
+*.p8
+*.ipa
