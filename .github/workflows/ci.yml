@@ -28,7 +28,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Syntax-check every Swift file
-        run: find . -name '*.swift' -not -path '*/.build/*' -print0 | xargs -0 -n 50 swiftc -parse
+        run: find . -name '*.swift' -not -path '*/.build/*' -print0 | xargs -0 -n 1 -P 4 swiftc -parse
       - name: Test
         run: swift test --package-path Packages/MothCore
 
