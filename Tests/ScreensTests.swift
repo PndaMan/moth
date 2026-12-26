@@ -84,12 +84,12 @@ import Testing
 }
 
 @MainActor @Observable private final class OldAndNew: BugStore {
-    let bugs = [
-        Bug(id: 12, app: "delune", quote: "Again", duration: 3, recordedAt: .now, state: .sent, again: 11),
-        Bug(id: 11, app: "delune", quote: "First", duration: 3, recordedAt: .distantPast, state: .fixed),
+    let bugs: [MothCore.Bug] = [
+        MothCore.Bug(id: 12, app: "delune", quote: "Again", duration: 3, recordedAt: .now, state: .sent, again: 11),
+        MothCore.Bug(id: 11, app: "delune", quote: "First", duration: 3, recordedAt: .distantPast, state: .fixed),
     ]
     func refresh() async {}
-    func recording(for bug: Bug) async throws -> (Recording, URL) { throw CancellationError() }
+    func recording(for bug: MothCore.Bug) async throws -> (Recording, URL) { throw CancellationError() }
     func send(_ recording: Recording, video: URL) async throws {}
-    func works(_ bug: Bug) async throws {}
+    func works(_ bug: MothCore.Bug) async throws {}
 }
