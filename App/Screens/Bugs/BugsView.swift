@@ -5,6 +5,7 @@ import SwiftUI
 struct BugsView: View {
     @Environment(MothModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.dynamicTypeSize) private var type
     @Namespace private var zoom
     /// Bugs on their way out after Works.
     @State private var working: Set<UUID> = []
@@ -29,8 +30,8 @@ struct BugsView: View {
                         .padding(.trailing, 84)
                         .accessibilityAddTraits(.isHeader)
                     if let problem = model.services.problem() { trouble(problem) }
-                    if !ready.isEmpty { check(space.size.width) }
-                    if !fixing.isEmpty { inWork(space.size.width) }
+                    if !ready.isEmpty { check(space.size) }
+                    if !fixing.isEmpty { inWork(space.size) }
                     if !done.isEmpty { closed }
                 }
                 .padding(.top, 4)
@@ -99,10 +100,21 @@ struct BugsView: View {
 
     // MARK: Ready to check
 
-    private func check(_ width: CGFloat) -> some View {
-        Shelf(title: "Ready to check", count: ready.count, snaps: true) {
+    /// How tall the first two rows are, so that the second one's words end above the Record button before he scrolls.
+    /// A small phone or large type has no room for that, and there the page simply scrolls.
+    private func heights(_ page: CGFloat) -> (card: CGFloat, tile: CGFloat) {
+        // The title, two headings and the gaps take 188, the button at the bottom and a little air 80.
+        let room = page - 188 - 80
+        guard type <= .xLarge, room >= 480 else { return (398, 204) }
+        let tile = min(204, max(180, room - 398))
+        return (min(398, room - tile), tile)
+    }
+
+    private func check(_ page: CGSize) -> some View {
+        let width = page.width
+        return Shelf(title: "Ready to check", count: ready.count, snaps: true) {
             ForEach(ready, id: \.localID) { bug in
-                CheckCard(bug: bug, busy: working.contains(bug.localID)) {
+                CheckCard(bug: bug, height: heights(page.height).card, busy: working.contains(bug.localID)) {
                     working.insert(bug.localID)
                     Task {
                         _ = await model.works(bug)
@@ -118,11 +130,11 @@ struct BugsView: View {
 
     // MARK: The rest
 
-    private func inWork(_ width: CGFloat) -> some View {
+    private func inWork(_ page: CGSize) -> some View {
         let big = ready.isEmpty
         return Shelf(title: "Being fixed", count: fixing.count) {
             ForEach(fixing, id: \.localID) { bug in
-                tile(bug, size: big ? CGSize(width: 206, height: 276) : CGSize(width: 156, height: 204),
+                tile(bug, size: big ? CGSize(width: 206, height: 276) : CGSize(width: 156, height: heights(page.height).tile),
                      font: big ? .title3.weight(.bold) : .callout.weight(.bold), icon: big ? 42 : 32)
             }
         }
@@ -206,17 +218,18 @@ private struct Shelf<Content: View>: View {
 private struct CheckCard: View {
     @Environment(MothModel.self) private var model
     var bug: Bug
+    var height: CGFloat
     var busy: Bool
     var works: () -> Void
 
     var body: some View {
         NavigationLink(value: bug) {
             BugPicture(bug: bug, place: 0.31, moves: true)
-                .frame(height: 398)
+                .frame(height: height)
                 .overlay(alignment: .bottom) {
                     LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.8), location: 0.45),
                                            .init(color: .black.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 260)
+                        .frame(height: height * 0.65)
                 }
                 .overlay(alignment: .bottom) {
                     HStack(alignment: .bottom, spacing: 14) {

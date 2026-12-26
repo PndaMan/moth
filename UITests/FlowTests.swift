@@ -57,6 +57,16 @@ import XCTest
         picture("flow-sent")
     }
 
+    func testSettingsHasAWayBack() {
+        let app = start()
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.staticTexts["Keep videos"].waitForExistence(timeout: 5) || app.buttons["Keep videos"].exists)
+        let back = app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 3) && back.isHittable, "A button leads back")
+        back.tap()
+        XCTAssertTrue(app.buttons["Record"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     /// A heading on the home screen, with how many bugs are under it.
     private func shelf(_ app: XCUIApplication, _ title: String, _ count: Int) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", title, "\(count)")).firstMatch
