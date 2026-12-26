@@ -60,7 +60,10 @@ private extension View {
 
 /// The Live Activity's parts on one board, since a picture of the real Dynamic Island needs a real recording.
 private struct ActivityBoard: View {
-    private let levels: [Float] = (0..<28).map { Float(max(0.05, abs(sin(Double($0) * 0.9)) * (0.4 + 0.6 * abs(cos(Double($0) * 0.31))))) }
+    private let levels: [Float] = (0..<28).map { bar in
+        let beat = abs(sin(Double(bar) * 0.9)), swell = 0.4 + 0.6 * abs(cos(Double(bar) * 0.31))
+        return Float(max(0.05, beat * swell))
+    }
     private let since = Date.now.addingTimeInterval(-11)
 
     var body: some View {
