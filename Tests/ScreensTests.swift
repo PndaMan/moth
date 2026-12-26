@@ -75,12 +75,14 @@ import Testing
 
     /// Before anything else, or what he is about to hide could still go out.
     @Test func openingAWaitingBugHoldsItBack() async throws {
-        var held: [UUID] = []
+        final class Held { var ids: [UUID] = [] }
+        let held = Held()
         var services = Services.demo()
-        services.hold = { held.append($0.localID) }
-        let model = MothModel(services: services), bug = Demo.checking.recording.bug
+        services.hold = { held.ids.append($0.localID) }
+        let model = MothModel(services: services)
+        let bug = Demo.checking.recording.bug
         model.edit(bug)
-        #expect(held == [bug.localID] && model.draft == nil)
+        #expect(held.ids == [bug.localID] && model.draft == nil)
         try await Task.sleep(for: .milliseconds(300))
         #expect(model.draft?.recording.bug.localID == bug.localID)
     }
