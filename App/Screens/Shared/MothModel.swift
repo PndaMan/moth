@@ -10,6 +10,9 @@ import SwiftUI
     /// How the editor leaves the screen: up and away when sent, down when deleted.
     var leaving = Leaving.deleted
 
+    /// Shows the GitHub steps: a bug had nowhere to go.
+    var connecting = false
+
     enum Leaving { case sent, deleted }
 
     /// A recording that waited unsent, open in the editor again.
@@ -62,7 +65,7 @@ import SwiftUI
                 try await sending.value
                 toast = Toast(kind: .sent, text: "Sent")
             } catch {
-                toast = Toast(kind: .trouble, text: "Not sent")
+                notSent(error)
             }
         }
     }
@@ -73,8 +76,13 @@ import SwiftUI
             try await store.send(recording, video: video)
             toast = Toast(kind: .sent, text: "Sent")
         } catch {
-            toast = Toast(kind: .trouble, text: "Not sent")
+            notSent(error)
         }
+    }
+
+    private func notSent(_ error: any Error) {
+        toast = Toast(kind: .trouble, text: "Not sent")
+        if let error = error as? GitHubError, error == .signedOut || error == .noAccess { connecting = true }
     }
 
     /// Opens an unsent recording in the editor.

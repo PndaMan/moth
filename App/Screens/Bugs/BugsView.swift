@@ -8,7 +8,6 @@ struct BugsView: View {
     @Namespace private var zoom
     /// Bugs on their way out after Works.
     @State private var working: Set<UUID> = []
-    @State private var connecting = false
 
     /// Whether the last problem is about the token, and not about the connection.
     private func needsToken(_ sentence: String) -> Bool {
@@ -73,14 +72,13 @@ struct BugsView: View {
             BugPage(bug: bug).navigationTransition(.zoom(sourceID: bug.localID, in: zoom))
         }
         .task { await model.store.refresh() }
-        .sheet(isPresented: $connecting) { GitHubSheet() }
         .sensoryFeedback(.success, trigger: done.count) { $1 > $0 }
     }
 
     /// GitHub didn't answer. The bugs below are the ones from last time.
     private func trouble(_ sentence: String) -> some View {
         Button {
-            if needsToken(sentence) { connecting = true } else { Task { await model.store.refresh() } }
+            if needsToken(sentence) { model.connecting = true } else { Task { await model.store.refresh() } }
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.trouble)

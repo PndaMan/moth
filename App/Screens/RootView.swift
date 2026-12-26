@@ -17,6 +17,7 @@ struct RootView: View {
             }
         }
         .toast($model.toast)
+        .sheet(isPresented: $model.connecting) { GitHubSheet().environment(model) }
         .environment(model)
         .preferredColorScheme(.dark)
         .tint(.lime)
