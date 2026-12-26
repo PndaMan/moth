@@ -70,7 +70,7 @@ private struct ActivityBoard: View {
     private let since = Date.now.addingTimeInterval(-11)
 
     var body: some View {
-        VStack(spacing: 40) {
+        VStack(spacing: 32) {
             HStack {
                 IslandLeading(levels: levels)
                 Spacer()
@@ -82,7 +82,14 @@ private struct ActivityBoard: View {
             RecordingBanner(since: since, levels: levels) { StopMark() }
                 .background(.black.opacity(0.55), in: .rect(cornerRadius: 28))
                 .padding(.horizontal, 12)
-            IslandMinimal().frame(width: 37, height: 37).background(.black, in: .circle)
+            RecordingBanner(since: since, levels: levels, deaf: true) { StopMark() }
+                .background(.black.opacity(0.55), in: .rect(cornerRadius: 28))
+                .padding(.horizontal, 12)
+            HStack(spacing: 24) {
+                IslandMinimal().frame(width: 37, height: 37).background(.black, in: .circle)
+                IslandMinimal(deaf: true).frame(width: 37, height: 37).background(.black, in: .circle)
+                IslandLeading(levels: levels, deaf: true).padding(.horizontal, 12).frame(height: 37).background(.black, in: .capsule)
+            }
             HStack(spacing: 24) {
                 Image("moth.symbol").font(.system(size: 30)).frame(width: 72, height: 72).background(.white.opacity(0.2), in: .circle)
                 Image("moth.symbol").font(.system(size: 64))

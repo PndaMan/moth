@@ -21,6 +21,18 @@ struct RecordingDot: View {
     }
 }
 
+/// A call or another app has the microphone. A flat wave would look like a quiet room, so this says it outright.
+struct NoVoice: View {
+    var size: CGFloat
+
+    var body: some View {
+        Image(systemName: "mic.slash.fill")
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(Color.trouble)
+            .accessibilityLabel("Can’t hear you")
+    }
+}
+
 struct RecordingClock: View {
     var mood = RecordingMood.recording
     var since: Date
@@ -44,11 +56,14 @@ struct RecordingClock: View {
 struct IslandLeading: View {
     var mood = RecordingMood.recording
     var levels: [Float]
+    var deaf = false
 
     var body: some View {
         HStack(spacing: 7) {
             RecordingDot(mood: mood, size: 10)
-            if mood != .ready {
+            if deaf {
+                NoVoice(size: 14)
+            } else if mood != .ready {
                 VoiceWave(levels: Array(levels.suffix(7))).frame(width: 30, height: 18)
             }
         }
@@ -71,7 +86,10 @@ struct IslandTrailing: View {
 /// When another app shares the island there is room for one thing only.
 struct IslandMinimal: View {
     var mood = RecordingMood.recording
-    var body: some View { RecordingDot(mood: mood, size: 12) }
+    var deaf = false
+    var body: some View {
+        if deaf { NoVoice(size: 13) } else { RecordingDot(mood: mood, size: 12) }
+    }
 }
 
 /// Lock Screen.
@@ -79,14 +97,21 @@ struct RecordingBanner<Stop: View>: View {
     var mood = RecordingMood.recording
     var since: Date
     var levels: [Float]
+    var deaf = false
     @ViewBuilder var stop: Stop
 
     var body: some View {
         HStack(spacing: 14) {
             MothTile(size: 44)
-            VoiceWave(levels: levels, color: mood == .recording || mood == .listening ? .lime : .white.opacity(0.35))
-                .frame(maxWidth: .infinity)
-                .frame(height: 34)
+            Group {
+                if deaf {
+                    NoVoice(size: 24)
+                } else {
+                    VoiceWave(levels: levels, color: mood == .recording || mood == .listening ? .lime : .white.opacity(0.35))
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 34)
             RecordingClock(mood: mood, since: since)
                 .font(.system(size: 20, weight: .semibold, design: .rounded))
                 .frame(minWidth: 52, alignment: .trailing)

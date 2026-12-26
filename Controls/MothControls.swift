@@ -32,7 +32,7 @@ struct RecordingActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: MothActivity.self) { context in
             let state = context.state
-            RecordingBanner(mood: state.mood, since: state.since, levels: state.wave) {
+            RecordingBanner(mood: state.mood, since: state.since, levels: state.wave, deaf: state.isDeaf) {
                 Button(intent: StopRecordingIntent()) { StopMark() }.buttonStyle(.plain)
             }
             .activityBackgroundTint(.black.opacity(0.75))
@@ -50,7 +50,11 @@ struct RecordingActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     HStack(spacing: 16) {
-                        VoiceWave(levels: state.wave).frame(height: 40)
+                        Group {
+                            if state.isDeaf { NoVoice(size: 26) } else { VoiceWave(levels: state.wave) }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
                         if state.mood == .recording {
                             Button(intent: StopRecordingIntent()) { StopMark() }.buttonStyle(.plain)
                         }
@@ -58,11 +62,11 @@ struct RecordingActivity: Widget {
                     .padding(.horizontal, 4)
                 }
             } compactLeading: {
-                IslandLeading(mood: state.mood, levels: state.wave)
+                IslandLeading(mood: state.mood, levels: state.wave, deaf: state.isDeaf)
             } compactTrailing: {
                 IslandTrailing(mood: state.mood, since: state.since)
             } minimal: {
-                IslandMinimal(mood: state.mood)
+                IslandMinimal(mood: state.mood, deaf: state.isDeaf)
             }
             .widgetURL(link(state))
             .keylineTint(.lime)
@@ -70,11 +74,15 @@ struct RecordingActivity: Widget {
     }
 
     private func link(_ state: MothActivity.ContentState) -> URL {
-        state.stage == .recording ? MothLink.stop : MothLink.open
+        // Opening Moth gets the microphone back, so then a tap mustn't end the recording.
+        state.stage == .recording && !state.isDeaf ? MothLink.stop : MothLink.open
     }
 }
 
 private extension MothActivity.ContentState {
+    /// Only matters while there's something to hear.
+    var isDeaf: Bool { deaf && (stage == .listening || stage == .recording) }
+
     var mood: RecordingMood {
         switch stage {
         case .listening: .listening
