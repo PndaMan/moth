@@ -11,9 +11,10 @@ final class ScreenWriter: @unchecked Sendable {
     private let folder: SessionFolder
     private var notes = ScreenNotes()
     private var film: AVAssetWriter?
-    private var picture, sound: AVAssetWriterInput?
-    private var voiceWriter: AVAssetWriter?
-    private var voice: AVAssetWriterInput?
+    private var picture: AVAssetWriterInput?
+    // Sound goes into files of its own. In the film it would hold back every fragment until some sound arrives, and a
+    // film without one finished fragment can't be read at all.
+    private var sound, voice: SoundFile?
     /// Added to a buffer's time to land on the host clock. Zero unless ReplayKit counts from somewhere else.
     private var shift = CMTime.zero
     private var firstFrame, lastFrame: CMTime?
@@ -54,33 +55,23 @@ final class ScreenWriter: @unchecked Sendable {
     /// What the recorded app plays.
     func add(sound buffer: CMSampleBuffer) {
         lock.withLock {
-            guard !closed, let sound, let firstFrame, CMSampleBufferDataIsReady(buffer),
-                  CMSampleBufferGetPresentationTimeStamp(buffer) + shift >= firstFrame,
-                  sound.isReadyForMoreMediaData, let moved = moved(buffer) else { return }
-            sound.append(moved)
+            guard !closed, let firstFrame, CMSampleBufferDataIsReady(buffer), let moved = moved(buffer),
+                  CMSampleBufferGetPresentationTimeStamp(moved) >= firstFrame else { return }
+            if sound == nil { sound = SoundFile(folder.sound, channels: 2, bits: 128_000) }
+            guard sound?.add(moved) == true else { return }
+            let isFirst = notes.sound == nil
+            notes.sound = sound?.span
+            // On disk at once, for when nobody gets to close this.
+            if isFirst { notes.write(folder) }
         }
     }
 
     /// His voice, if the microphone in Apple's sheet is on. A spare for when Moth's own can't hear him.
     func add(voice buffer: CMSampleBuffer) {
         lock.withLock {
-            guard !closed, CMSampleBufferDataIsReady(buffer) else { return }
-            let time = CMSampleBufferGetPresentationTimeStamp(buffer) + shift
-            if voiceWriter == nil {
-                try? FileManager.default.removeItem(at: folder.broadcastVoice)
-                guard let writer = try? AVAssetWriter(outputURL: folder.broadcastVoice, fileType: .m4a) else { return }
-                let input = AVAssetWriterInput(mediaType: .audio, outputSettings: Self.audio(channels: 1, rate: 44_100, bits: 96_000))
-                input.expectsMediaDataInRealTime = true
-                guard writer.canAdd(input) else { return }
-                writer.add(input)
-                guard writer.startWriting() else { return }
-                writer.startSession(atSourceTime: time)
-                notes.voice = .init(start: time.seconds, duration: 0)
-                (voiceWriter, voice) = (writer, input)
-            }
-            guard let voice, voice.isReadyForMoreMediaData, let moved = moved(buffer), voice.append(moved) else { return }
-            let end = time + CMSampleBufferGetDuration(buffer)
-            if let start = notes.voice?.start { notes.voice?.duration = end.seconds - start }
+            guard !closed, CMSampleBufferDataIsReady(buffer), let moved = moved(buffer) else { return }
+            if voice == nil { voice = SoundFile(folder.broadcastVoice, channels: 1, bits: 96_000) }
+            if voice?.add(moved) == true { notes.voice = voice?.span }
         }
     }
 
@@ -101,12 +92,10 @@ final class ScreenWriter: @unchecked Sendable {
             let end = max(Self.now, lastFrame ?? .zero)
             if let film, film.status == .writing, firstFrame != nil {
                 picture?.markAsFinished()
-                sound?.markAsFinished()
                 film.endSession(atSourceTime: end)
             }
             if let firstFrame { notes.duration = (end - firstFrame).seconds }
-            voice?.markAsFinished()
-            return [film, voiceWriter].compactMap { $0 }.filter { $0.status == .writing }
+            return ([film] + [sound, voice].map { $0?.close() }).compactMap { $0 }.filter { $0.status == .writing }
         }
         guard let writers else { return }
         for writer in writers { await writer.finishWriting() }
@@ -140,14 +129,11 @@ final class ScreenWriter: @unchecked Sendable {
         ])
         picture.expectsMediaDataInRealTime = true
         picture.transform = Self.transform(orientation, width: CGFloat(width), height: CGFloat(height))
-        let sound = AVAssetWriterInput(mediaType: .audio, outputSettings: Self.audio(channels: 2, rate: 44_100, bits: 128_000))
-        sound.expectsMediaDataInRealTime = true
         guard film.canAdd(picture) else { throw CocoaError(.fileWriteUnknown) }
         film.add(picture)
-        if film.canAdd(sound) { film.add(sound) }
         guard film.startWriting() else { throw film.error ?? CocoaError(.fileWriteUnknown) }
         film.startSession(atSourceTime: time)
-        (self.film, self.picture, self.sound) = (film, picture, sound)
+        (self.film, self.picture) = (film, picture)
         notes.start = time.seconds
         notes.write(folder)
         let place = folder.pulse
@@ -156,10 +142,6 @@ final class ScreenWriter: @unchecked Sendable {
         timer.setEventHandler { try? Data([1]).write(to: place) }
         timer.resume()
         pulse = timer
-    }
-
-    private static func audio(channels: Int, rate: Double, bits: Int) -> [String: Any] {
-        [AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: channels, AVSampleRateKey: rate, AVEncoderBitRateKey: bits]
     }
 
     /// How to turn a frame so it's upright. ReplayKit sends a phone held sideways as an upright one plus a note.
@@ -184,5 +166,47 @@ final class ScreenWriter: @unchecked Sendable {
             allocator: nil, sampleBuffer: buffer, sampleTimingEntryCount: count, sampleTimingArray: &timing, sampleBufferOut: &copy
         )
         return copy
+    }
+}
+
+/// One sound file, written in fragments as well. It opens with the first sound, so it needs no silence before it.
+private final class SoundFile {
+    private let writer: AVAssetWriter
+    private let input: AVAssetWriterInput
+    /// Where it lies on the host clock.
+    private(set) var span: ScreenNotes.Span?
+
+    init?(_ url: URL, channels: Int, bits: Int) {
+        try? FileManager.default.removeItem(at: url)
+        guard let writer = try? AVAssetWriter(outputURL: url, fileType: .m4a) else { return nil }
+        writer.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
+        input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: channels, AVSampleRateKey: 44_100, AVEncoderBitRateKey: bits,
+        ])
+        input.expectsMediaDataInRealTime = true
+        guard writer.canAdd(input) else { return nil }
+        writer.add(input)
+        guard writer.startWriting() else { return nil }
+        self.writer = writer
+    }
+
+    func add(_ buffer: CMSampleBuffer) -> Bool {
+        let time = CMSampleBufferGetPresentationTimeStamp(buffer)
+        if span == nil {
+            writer.startSession(atSourceTime: time)
+            span = .init(start: time.seconds, duration: 0)
+        }
+        guard input.isReadyForMoreMediaData, input.append(buffer) else { return false }
+        if let start = span?.start { span?.duration = (time + CMSampleBufferGetDuration(buffer)).seconds - start }
+        return true
+    }
+
+    func close() -> AVAssetWriter? {
+        guard span != nil else {
+            writer.cancelWriting()
+            return nil
+        }
+        input.markAsFinished()
+        return writer
     }
 }

@@ -71,14 +71,18 @@ enum Composer {
             // Inserting pushes what's behind it further back; the pieces come in order, so there's nothing behind.
             try? voice.insertTimeRange(wanted, of: track, at: time(insert.at))
         }
-        if let sound = try await film.loadTracks(withMediaType: .audio).first {
+        let inside = try await film.loadTracks(withMediaType: .audio).first, own = AVURLAsset(url: folder.sound)
+        let beside = notes.sound == nil ? nil : try? await own.loadTracks(withMediaType: .audio).first
+        if let sound = inside ?? beside {
             let whole = try await sound.load(.timeRange)
-            let part = whole.intersection(CMTimeRange(start: range.start, duration: length))
+            // Where the film's first picture lies in this sound.
+            let zero = inside == nil ? CMTime(seconds: notes.start - (notes.sound?.start ?? notes.start), preferredTimescale: 48_000) : range.start
+            let part = whole.intersection(CMTimeRange(start: zero, duration: wanted))
             if part.duration.seconds > 0.05,
                let app = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
                 app.languageCode = SoundTracks.app
                 app.extendedLanguageTag = SoundTracks.app
-                try? app.insertTimeRange(part, of: sound, at: held + (part.start - range.start))
+                try? app.insertTimeRange(part, of: sound, at: held + (part.start - zero))
             }
         }
         guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
