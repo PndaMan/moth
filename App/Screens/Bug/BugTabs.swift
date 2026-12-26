@@ -216,7 +216,7 @@ private struct InfoList: View {
 }
 
 /// Grey lines where the words will be.
-private struct LoadingLines: View {
+struct LoadingLines: View {
     @State private var dim = false
     @Environment(\.accessibilityReduceMotion) private var still
 
