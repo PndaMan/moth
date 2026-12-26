@@ -14,8 +14,11 @@ import UIKit
 /// It does nothing at all unless Moth is on the same phone, signed by the same team: no hook is placed, nothing is
 /// kept, nothing is sent. For everyone else who has the app it's one Keychain look-up at launch.
 public enum MothKit {
-    /// Call once, early. `name` goes on the bug; without one it's the last part of the bundle identifier.
-    @MainActor public static func start(name: String? = nil) {
+    /// Call once, early.
+    /// - Parameters:
+    ///   - name: Goes on the bug. Without one it's the last part of the bundle identifier.
+    ///   - skipping: `Logger` categories to leave out, for lines that would come twice, like an app's own log of its calls.
+    @MainActor public static func start(name: String? = nil, skipping: Set<String> = []) {
         guard Hub.shared.key == nil, let key = LinkKey.read() else { return }
         let bundle = Bundle.main.bundleIdentifier ?? ""
         let facts = Bundle.main.infoDictionary ?? [:]
@@ -23,12 +26,12 @@ public enum MothKit {
             name: name ?? bundle.split(separator: ".").last.map(String.init) ?? "app", bundle: bundle,
             version: facts["CFBundleShortVersionString"] as? String ?? "", build: facts["CFBundleVersion"] as? String ?? ""
         )
-        begin(key: key, app: app)
+        begin(key: key, app: app, skipping: skipping)
     }
 
     /// Everything after the key was found. Tests come in here.
-    @MainActor static func begin(key: Data, app: LinkApp, port: UInt16 = LinkPlace.port) {
-        Hub.shared.set(key: key, app: app, port: port)
+    @MainActor static func begin(key: Data, app: LinkApp, skipping: Set<String> = [], port: UInt16 = LinkPlace.port) {
+        Hub.shared.set(.init(key: key, app: app, skipping: skipping, port: port))
         NetworkWatch.install()
         #if canImport(UIKit)
         TapWatch.install()
@@ -75,7 +78,14 @@ final class Hub: @unchecked Sendable {
     static let most = 2000
 
     private let lock = NSLock()
-    private var settings: (key: Data, app: LinkApp, port: UInt16)?
+    struct Settings {
+        var key: Data
+        var app: LinkApp
+        var skipping: Set<String>
+        var port: UInt16
+    }
+
+    private var settings: Settings?
     private var on = false
     private var waiting: [Event] = []
     private var work: Task<Void, Never>?
@@ -84,7 +94,7 @@ final class Hub: @unchecked Sendable {
     /// Whether the screen is being recorded. Everything asks this first.
     var isOn: Bool { lock.withLock { on } }
 
-    func set(key: Data, app: LinkApp, port: UInt16) { lock.withLock { settings = (key, app, port) } }
+    func set(_ settings: Settings) { lock.withLock { self.settings = settings } }
 
     /// Cleans an event here, before anything of it is kept.
     func add(_ event: Event) {
@@ -116,9 +126,9 @@ final class Hub: @unchecked Sendable {
         }
     }
 
-    private func run(_ settings: (key: Data, app: LinkApp, port: UInt16)) async {
+    private func run(_ settings: Settings) async {
         let queue = DispatchQueue(label: "com.pndaman.moth.kit", qos: .utility)
-        let logs = LogWatch()
+        let logs = LogWatch(skipping: settings.skipping)
         while isOn, !Task.isCancelled {
             let connection = LinkConnection(port: settings.port)
             do {
@@ -128,7 +138,7 @@ final class Hub: @unchecked Sendable {
                 try await sender.send(.about(settings.app))
                 while !Task.isCancelled {
                     let last = !isOn
-                    logs.collect { self.add($0) } 
+                    logs.collect { self.add($0) }
                     // The frame has to stay well under the link's limit, whatever is in the events.
                     for batch in Self.batches(take()) { try await sender.send(.events(batch)) }
                     if last { break }
@@ -162,8 +172,11 @@ final class Hub: @unchecked Sendable {
 /// Reads this app's own lines from the system log, without touching how it logs.
 final class LogWatch {
     private let store = try? OSLogStore(scope: .currentProcessIdentifier)
+    private let skipping: Set<String>
     private var last = Date.now.addingTimeInterval(-0.5)
     private var seen: Set<Int> = []
+
+    init(skipping: Set<String> = []) { self.skipping = skipping }
 
     func collect(_ found: (Event) -> Void) {
         guard let store, let entries = try? store.getEntries(at: store.position(date: last)) else { return }
@@ -179,7 +192,7 @@ final class LogWatch {
             if entry.date > newest { (newest, atNewest) = (entry.date, []) }
             if entry.date == newest { atNewest.insert(mark) }
             // Apple's frameworks log hundreds of lines a second in every app.
-            guard !entry.subsystem.hasPrefix("com.apple."), !entry.subsystem.isEmpty || entry.sender == ProcessInfo.processInfo.processName else { continue }
+            guard !skipping.contains(entry.category), !entry.subsystem.hasPrefix("com.apple."), !entry.subsystem.isEmpty || entry.sender == ProcessInfo.processInfo.processName else { continue }
             let level: MothKit.Level = switch entry.level {
             case .debug: .debug
             case .error, .fault: .error

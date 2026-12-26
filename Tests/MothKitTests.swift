@@ -2,6 +2,7 @@ import Foundation
 import MothCore
 import MothWire
 import Network
+import OSLog
 import Testing
 @testable import MothKit
 
@@ -12,7 +13,7 @@ import Testing
         let key = Data(repeating: 4, count: 32)
         let listener = LinkListener(key: key, port: 0)
         let port = try await listener.start()
-        MothKit.begin(key: key, app: LinkApp(name: "delune", bundle: "b", version: "1", build: "2"), port: port)
+        MothKit.begin(key: key, app: LinkApp(name: "delune", bundle: "b", version: "1", build: "2"), skipping: ["calls"], port: port)
         Hub.shared.turn(on: true)
         try await Task.sleep(for: .milliseconds(300))
 
@@ -27,6 +28,8 @@ import Testing
         _ = try? await URLSession.shared.data(from: URL(string: "http://127.0.0.1:1/nobody")!)
         MothKit.log("token=hunter2", level: .warn)
         MothKit.screen("Albums")
+        Logger(subsystem: "com.pndaman.test", category: "page").error("Track list failed to load")
+        Logger(subsystem: "com.pndaman.test", category: "calls").error("GET /albums")
         try await Task.sleep(for: .milliseconds(1500))
         Hub.shared.turn(on: false)
         MothKit.log("after")
@@ -47,6 +50,8 @@ import Testing
         #expect(nobody.isFailure)
         #expect(events.contains { $0.kind == .screen && $0.title == "Albums" })
         #expect(events.contains { $0.title == "token=hidden" && $0.level == "warn" })
+        #expect(events.contains { $0.kind == .log && $0.title == "Track list failed to load" && $0.level == "error" })
+        #expect(!events.contains { $0.title == "GET /albums" })
         #expect(calls.count == 4, "\(calls.map(\.title))")
     }
 }
