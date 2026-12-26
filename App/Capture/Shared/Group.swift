@@ -19,6 +19,7 @@ struct SessionFolder: Sendable, Hashable {
     /// Touched every second by the extension while it films. A screen that stands still sends no frames, so the film's
     /// own date says nothing.
     var pulse: URL { url.appending(path: "pulse") }
+    var sound: URL { url.appending(path: "sound.m4a") }
     var broadcastVoice: URL { url.appending(path: "broadcast.m4a") }
     /// Written by whoever films the screen.
     var notes: URL { url.appending(path: "screen.json") }
@@ -71,7 +72,7 @@ struct SessionFolder: Sendable, Hashable {
 
 /// What the film's writer knows about it. Times are on the phone's host clock, like every frame's.
 struct ScreenNotes: Codable, Sendable, Hashable {
-    struct Voice: Codable, Sendable, Hashable { var start, duration: TimeInterval }
+    struct Span: Codable, Sendable, Hashable { var start, duration: TimeInterval }
     /// An app seen in front, by bundle identifier.
     struct Seen: Codable, Sendable, Hashable { var app: String; var at: TimeInterval }
 
@@ -79,7 +80,9 @@ struct ScreenNotes: Codable, Sendable, Hashable {
     var duration: TimeInterval = 0
     var finished = false
     /// Only if Apple's sheet had its own microphone on.
-    var voice: Voice?
+    var voice: Span?
+    /// What the recorded app played. Its own file on iOS 26, and part of the film on iOS 27.
+    var sound: Span?
     var apps: [Seen] = []
     /// One plain sentence.
     var problem: String?

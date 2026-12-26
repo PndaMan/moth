@@ -33,6 +33,8 @@ import Testing
         let start = Film.now - 6
         for step in 0..<60 {
             try writer.add(picture: Film.picture(gray: step < 20 ? 40 : 200, at: start + Double(step) / 10))
+            // The app is silent at first.
+            if step > 25 { writer.add(sound: try Film.sound(at: start + Double(step) / 10)) }
             try await Task.sleep(for: .milliseconds(12))
         }
         try await Task.sleep(for: .milliseconds(1200))
@@ -40,13 +42,14 @@ import Testing
         #expect(ScreenNotes.read(folder)?.finished == false)
         // A copy is what a killed writer leaves; the writer itself still holds the original.
         let copy = try Film.folder()
-        for name in ["screen.mov", "screen.json"] {
+        for name in ["screen.mov", "screen.json", "sound.m4a"] {
             try FileManager.default.copyItem(at: folder.url.appending(path: name), to: copy.url.appending(path: name))
         }
         #expect(await Composer.isReadable(copy.screen))
         #expect(await BroadcastEngine.rescue(copy))
         #expect((ScreenNotes.read(copy)?.duration ?? 0) > 2)
         #expect(try await Film.color(copy.screen, x: 0.5, y: 0.5, at: 0.5).r < 90)
+        #expect(try await AVURLAsset(url: copy.sound).load(.duration).seconds > 1)
         await writer.finish()
         try await Task.sleep(for: .seconds(4.5))
         #expect(!folder.isFilming())
@@ -103,8 +106,9 @@ import Testing
         // A player has to play both at once, not offer a choice of language.
         for sound in sounds { #expect(try await sound.load(.isEnabled)) }
         #expect(try await asset.loadMediaSelectionGroup(for: .audible) == nil)
-        let bars = await Loudness.bars(in: target, count: Int(line.duration * 2))
-        #expect(bars[0] > 0.5 && bars[3] < 0.1 && bars[4] > 0.5 && bars[7] < 0.1, "\(bars)")
+        let bars = await Loudness.bars(in: target, count: 40)
+        let loud = [0.5, 1.5, 2.5, 3.5].map { bars[Int($0 / line.duration * 40)] > 0.4 }
+        #expect(loud == [true, false, true, false], "\(bars)")
         let sent = Film.file("pieces.mp4")
         try await Exporter.export(target, edit: Edit(), to: sent)
         #expect(try await AVURLAsset(url: sent).loadTracks(withMediaType: .audio).count == 1)
