@@ -148,7 +148,9 @@ enum VoiceReader {
             var samples = [Int16](repeating: 0, count: bytes / 2)
             guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: samples.count * 2, destination: &samples) == noErr else { continue }
             // Placed by its own time, because a phone call leaves a gap in his voice.
-            var seen = max(0, Int(CMSampleBufferGetPresentationTimeStamp(buffer).seconds * rate))
+            let at = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
+            guard at.isFinite else { continue }
+            var seen = max(0, Int(at * rate))
             for sample in samples {
                 let bar = min(bars - 1, seen / perBar)
                 let value = Float(sample) / 32768
