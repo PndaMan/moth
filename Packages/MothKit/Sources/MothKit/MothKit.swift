@@ -158,7 +158,6 @@ final class Hub: @unchecked Sendable {
                 try await flush(to: sender)
                 await sender.close()
             } catch {
-                print("PROBE link \(error)")
                 connection.close()
                 // The app may have been recorded by something else, like Apple's own recorder. Knock again now and then.
                 try? await Task.sleep(for: .seconds(2))
@@ -169,7 +168,7 @@ final class Hub: @unchecked Sendable {
 
     /// The frame has to stay well under the link's limit, whatever is in the events.
     private func flush(to sender: LinkSender) async throws {
-        for batch in Self.batches(take()) { print("PROBE sends \(batch.map(\.title))"); try await sender.send(.events(batch)) }
+        for batch in Self.batches(take()) { try await sender.send(.events(batch)) }
     }
 
     static func batches(_ events: [Event], most: Int = 300_000) -> [[Event]] {

@@ -5,7 +5,7 @@ import ObjectiveC
 
 /// Sees every `URLSession` call this app makes: address, status and time. What was in it only if it failed.
 ///
-/// Two public methods get a detour: `resume`, where every call starts, and the variant with a completion handler, where
+/// Two kinds of method get a detour: `resume`, where every call starts, and those that take a completion handler, where
 /// the answer can be read without changing it. The call itself, its delegate and its order of events stay as they were.
 /// A detour costs one check when nothing is recorded.
 enum NetworkWatch {
@@ -31,7 +31,6 @@ enum NetworkWatch {
         guard let owner = owner(of: selector, from: type), let method = class_getInstanceMethod(owner, selector) else { return }
         let original = unsafeBitCast(method_getImplementation(method), to: Resume.self)
         let block: @convention(block) (AnyObject) -> Void = { object in
-            print("PROBE resume on \(Hub.shared.isOn)")
             if Hub.shared.isOn, let task = object as? URLSessionTask { follow(task) }
             original(object, selector)
         }
@@ -51,19 +50,16 @@ enum NetworkWatch {
         let start = LinkPlace.hostTime
         // `state` is documented as observable. It says completed after the last byte, whoever the delegate is.
         let watch = task.observe(\.state) { task, _ in
-            print("PROBE kvo \(task.state.rawValue)")
             guard task.state == .completed, state.end(task) else { return }
             let end = LinkPlace.hostTime
             nonisolated(unsafe) let task = task
             // The completion handler, and with it the contents, can come a moment later.
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25) { record(task, start: start, end: end) }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) { record(task, start: start, end: end) }
         }
         state.keep(watch, for: task)
-        print("PROBE follow \(task.originalRequest?.url?.path ?? "?")")
     }
 
     private static func record(_ task: URLSessionTask, start: TimeInterval, end: TimeInterval) {
-        print("PROBE record")
         guard let request = task.originalRequest, let url = request.url else { return }
         let response = task.response as? HTTPURLResponse
         let data = state.take(task, response)
@@ -79,7 +75,8 @@ enum NetworkWatch {
         if event.isFailure {
             event.detail = detail(request, response, data ?? Data(), error)
         }
-        Hub.shared.add(event)
+        // It started while he was recording, so it still counts if he stopped a moment ago.
+        Hub.shared.add(event, late: true)
     }
 
     static func detail(_ request: URLRequest, _ response: HTTPURLResponse?, _ data: Data, _ error: NSError?) -> String {
@@ -101,24 +98,70 @@ enum NetworkWatch {
     // MARK: Contents
 
     private typealias Completion = @convention(block) (Data?, URLResponse?, (any Error)?) -> Void
-    private typealias Start = @convention(c) (AnyObject, Selector, AnyObject, Completion?) -> AnyObject
+    private typealias One = @convention(c) (AnyObject, Selector, AnyObject?, Completion?) -> AnyObject?
+    private typealias Two = @convention(c) (AnyObject, Selector, AnyObject?, AnyObject?, Completion?) -> AnyObject?
+    private typealias Three = @convention(c) (AnyObject, Selector, AnyObject?, AnyObject?, AnyObject?, Completion?) -> AnyObject?
 
+    /// Every way to start a data or upload task with a handler. `data(for:)` and `upload(for:)` go through variants of
+    /// their own, so the list comes from the class instead of from here.
     private static func detourCompletion(_ type: AnyClass) {
-        let selectors = [
-            #selector(URLSession.dataTask(with:completionHandler:) as (URLSession) -> (URLRequest, @escaping @Sendable (Data?, URLResponse?, (any Error)?) -> Void) -> URLSessionDataTask),
-            #selector(URLSession.dataTask(with:completionHandler:) as (URLSession) -> (URL, @escaping @Sendable (Data?, URLResponse?, (any Error)?) -> Void) -> URLSessionDataTask),
-        ]
-        for selector in selectors {
-            guard let owner = owner(of: selector, from: type), let method = class_getInstanceMethod(owner, selector) else { continue }
-            let original = unsafeBitCast(method_getImplementation(method), to: Start.self)
-            let block: @convention(block) (AnyObject, AnyObject, Completion?) -> AnyObject = { session, target, completion in
-                guard Hub.shared.isOn, let completion else { return original(session, selector, target, completion) }
-                return original(session, selector, target) { data, response, error in
-                    if let data { MothKit.contents(data, of: response) }
-                    completion(data, response, error)
-                }
+        var next: AnyClass? = type
+        while let owner = next {
+            next = class_getSuperclass(owner)
+            var count: UInt32 = 0
+            guard let methods = class_copyMethodList(owner, &count) else { continue }
+            defer { free(methods) }
+            for method in UnsafeBufferPointer(start: methods, count: Int(count)) {
+                let name = NSStringFromSelector(method_getName(method)).lowercased()
+                guard name.hasSuffix(":completionhandler:"), name.contains("datataskwith") || name.contains("uploadtaskwith"),
+                      takesObjects(method) else { continue }
+                detour(method); print("PROBE \(name)")
             }
+        }
+    }
+
+    /// Returns an object, takes objects and a block last. Anything else is left alone.
+    private static func takesObjects(_ method: Method) -> Bool {
+        let last = Int(method_getNumberOfArguments(method)) - 1
+        guard last >= 3, returnsObject(method) else { return false }
+        return (2...last).allSatisfy { index in
+            guard let kind = method_copyArgumentType(method, UInt32(index)) else { return false }
+            defer { free(kind) }
+            return String(cString: kind).hasPrefix(index == last ? "@?" : "@")
+        }
+    }
+
+    private static func returnsObject(_ method: Method) -> Bool {
+        let kind = method_copyReturnType(method)
+        defer { free(kind) }
+        return kind.pointee == UInt8(ascii: "@")
+    }
+
+    private static func detour(_ method: Method) {
+        let selector = method_getName(method), original = method_getImplementation(method)
+        switch method_getNumberOfArguments(method) {
+        case 4:
+            let call = unsafeBitCast(original, to: One.self)
+            let block: @convention(block) (AnyObject, AnyObject?, Completion?) -> AnyObject? = { call($0, selector, $1, listening($2)) }
             method_setImplementation(method, imp_implementationWithBlock(block))
+        case 5:
+            let call = unsafeBitCast(original, to: Two.self)
+            let block: @convention(block) (AnyObject, AnyObject?, AnyObject?, Completion?) -> AnyObject? = { call($0, selector, $1, $2, listening($3)) }
+            method_setImplementation(method, imp_implementationWithBlock(block))
+        case 6:
+            let call = unsafeBitCast(original, to: Three.self)
+            let block: @convention(block) (AnyObject, AnyObject?, AnyObject?, AnyObject?, Completion?) -> AnyObject? = { call($0, selector, $1, $2, $3, listening($4)) }
+            method_setImplementation(method, imp_implementationWithBlock(block))
+        default: break
+        }
+    }
+
+    private static func listening(_ completion: Completion?) -> Completion? {
+        guard Hub.shared.isOn, let completion else { return completion }
+        return { data, response, error in
+            print("PROBE got \(data?.count ?? -1) \((response as? HTTPURLResponse)?.statusCode ?? -1)")
+            if let data { MothKit.contents(data, of: response) }
+            completion(data, response, error)
         }
     }
 
@@ -165,6 +208,7 @@ enum NetworkWatch {
         func take(_ task: URLSessionTask, _ response: HTTPURLResponse?) -> Data? {
             guard let response else { return nil }
             return lock.withLock {
+                print("PROBE take \(contents.count) \(response.url as Any) \(contents.map { $0.response.url as Any })")
                 let index = contents.lastIndex { $0.response === response }
                     ?? contents.lastIndex { $0.response.url == response.url && $0.response.statusCode == response.statusCode }
                 return index.map { contents.remove(at: $0).data }
