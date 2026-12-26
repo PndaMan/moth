@@ -1,0 +1,77 @@
+import Foundation
+import MothCore
+
+/// Recordings that aren't on GitHub yet, and films of those that are. Everything stays on this phone.
+struct Drafts: Sendable {
+    let root: URL
+
+    init(root: URL? = nil) {
+        self.root = root ?? URL.applicationSupportDirectory.appending(path: "Bugs", directoryHint: .isDirectory)
+    }
+
+    private func folder(_ id: UUID) -> URL { root.appending(path: id.uuidString, directoryHint: .isDirectory) }
+    private func json(_ id: UUID) -> URL { folder(id).appending(path: "recording.json") }
+    /// The film as recorded, before any edit.
+    func video(_ id: UUID) -> URL { folder(id).appending(path: "video.mov") }
+    func export(_ id: UUID) -> URL { folder(id).appending(path: "export.mp4") }
+
+    func make(_ id: UUID) throws {
+        try FileManager.default.createDirectory(at: folder(id), withIntermediateDirectories: true)
+        // Films are large, and may show anything: not in the backup.
+        var root = root
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? root.setResourceValues(values)
+    }
+
+    func save(_ recording: Recording) throws {
+        try make(recording.bug.localID)
+        try MothJSON.encode(recording).write(to: json(recording.bug.localID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    func load(_ id: UUID) -> Recording? {
+        guard let data = try? Data(contentsOf: json(id)), let recording = try? MothJSON.decode(Recording.self, from: data),
+              FileManager.default.fileExists(atPath: video(id).path()) else { return nil }
+        return recording
+    }
+
+    /// Newest first.
+    func all() -> [Recording] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path())) ?? []
+        return names.compactMap(UUID.init).compactMap(load).sorted { $0.bug.recordedAt > $1.bug.recordedAt }
+    }
+
+    func remove(_ id: UUID) { try? FileManager.default.removeItem(at: folder(id)) }
+}
+
+/// Films fetched from GitHub or just sent, so a bug opens at once.
+struct Films: Sendable {
+    let root: URL
+
+    init(root: URL? = nil) {
+        self.root = root ?? URL.cachesDirectory.appending(path: "Films", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true)
+    }
+
+    func video(_ number: Int) -> URL { root.appending(path: "bug-\(number).mp4") }
+    private func json(_ number: Int) -> URL { root.appending(path: "bug-\(number).json") }
+
+    func load(_ number: Int) -> Recording? {
+        guard FileManager.default.fileExists(atPath: video(number).path()), let data = try? Data(contentsOf: json(number)) else { return nil }
+        return try? MothJSON.decode(Recording.self, from: data)
+    }
+
+    func save(_ recording: Recording, number: Int) {
+        try? MothJSON.encode(recording).write(to: json(number), options: .atomic)
+    }
+
+    func clean(olderThan days: Int) {
+        let limit = Date(timeIntervalSinceNow: -Double(days) * 86_400)
+        let files = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files {
+            if let date = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, date < limit {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+    }
+}

@@ -1,0 +1,282 @@
+import AVFoundation
+import MothCore
+import MothWire
+import Observation
+import UIKit
+
+/// Makes one recording at a time: voice from the first tap, the screen from Start Broadcast, logs from his own apps,
+/// and at the end one video with the words he said.
+@MainActor @Observable final class MothRecorder: Recorder {
+    static let shared = MothRecorder()
+
+    private(set) var phase: RecorderPhase = .idle
+    private(set) var level: Float = 0
+
+    @ObservationIgnored private var session: Session?
+    @ObservationIgnored private let drafts: Drafts
+    @ObservationIgnored private let engine: CaptureEngines.Make
+    /// Where recordings are made. The App Group, or on iOS 27 anywhere.
+    @ObservationIgnored private let container: @MainActor () -> URL?
+
+    /// Everything about the recording that's running.
+    private final class Session {
+        let folder: SessionFolder
+        let again: Bug?
+        let at: Date
+        let wave = LiveWave()
+        var voice: VoiceRecorder?
+        var engine: (any CaptureEngine)?
+        var listener: LinkListener?
+
+        init(folder: SessionFolder, again: Bug?, at: Date) {
+            self.folder = folder
+            self.again = again
+            self.at = at
+        }
+    }
+
+    init(
+        drafts: Drafts = Drafts(), engine: @escaping CaptureEngines.Make = CaptureEngines.make,
+        container: @escaping @MainActor () -> URL? = { MothGroup.container ?? CaptureEngines.ownContainer }
+    ) {
+        self.drafts = drafts
+        self.engine = engine
+        self.container = container
+        Task { await recover() }
+    }
+
+    // MARK: The three things he can do
+
+    func listen(again bug: Bug?) async {
+        switch phase {
+        case .listening:
+            await session?.engine?.present()
+            return
+        case .recording, .finishing: return
+        case .idle, .ready, .failed: break
+        }
+        // One left ready isn't lost: it's saved as a draft and stays in the list.
+        phase = .listening
+        guard await VoiceRecorder.allowed() else { return fail("Moth can’t hear you. Allow the microphone in Settings.") }
+        guard let container = container() else { return fail("Moth isn’t set up on this iPhone yet.") }
+        do {
+            let folder = try SessionFolder.create(in: SessionFolder.root(in: container))
+            let session = Session(folder: folder, again: bug, at: .now)
+            self.session = session
+            // The microphone first; everything below can take its time.
+            let voice = VoiceRecorder(folder: folder.url) { [weak self, weak session] level in
+                self?.level = level
+                session?.wave.hear(level)
+            }
+            try voice.start()
+            session.voice = voice
+            session.wave.start()
+            try StartNote(at: session.at, again: bug).write(folder)
+            try folder.makeCurrent(in: container)
+            film(session)
+            await listenToApps(session)
+            await session.engine?.present()
+        } catch {
+            fail("The microphone is busy. Try again.")
+        }
+    }
+
+    func stop() async {
+        guard let session else { return }
+        switch phase {
+        case .listening: discard()
+        case .recording:
+            phase = .finishing
+            session.wave.show(.finishing)
+            await session.engine?.stop()
+        case .idle, .finishing, .ready, .failed: break
+        }
+    }
+
+    func discard() {
+        if case .ready(let recording, _) = phase { drafts.remove(recording.bug.localID) }
+        if let session { close(session, removing: true) }
+        level = 0
+        phase = .idle
+    }
+
+    /// `moth://stop` and `moth://open`, from the Live Activity.
+    func open(_ url: URL) {
+        guard url.scheme == "moth", url.host() == MothLink.stop.host() else { return }
+        Task { await stop() }
+    }
+
+    /// After he sent or left the recording in the editor.
+    func clear() {
+        if case .ready = phase { phase = .idle }
+        if case .failed = phase { phase = .idle }
+    }
+
+    // MARK: Along the way
+
+    private func film(_ session: Session) {
+        let engine = engine(session.folder)
+        session.engine = engine
+        engine.onEvent = { [weak self, weak session] event in
+            guard let self, let session, self.session === session else { return }
+            switch event {
+            case .started(let since):
+                guard self.phase == .listening else { return }
+                self.phase = .recording(since: since)
+                session.wave.show(.recording, since: since)
+            case .finished:
+                Task { await self.finish(session) }
+            case .failed(let sentence):
+                self.close(session, removing: true)
+                self.fail(sentence)
+            }
+        }
+    }
+
+    /// Only works between apps signed by his team; anywhere else there's no key and Moth records without logs.
+    private func listenToApps(_ session: Session) async {
+        let prefix = Bundle.main.object(forInfoDictionaryKey: "MothKeychainPrefix") as? String ?? ""
+        guard let key = LinkKey.readOrMake(prefix: prefix) else { return }
+        let listener = LinkListener(key: key)
+        session.listener = listener
+        _ = try? await listener.start()
+    }
+
+    private func finish(_ session: Session) async {
+        phase = .finishing
+        session.wave.show(.finishing)
+        // He may be in another app, so ask iOS for the time to end this properly.
+        let background = UIApplication.shared.beginBackgroundTask()
+        defer { UIApplication.shared.endBackgroundTask(background) }
+        session.voice?.stop()
+        level = 0
+        let told = await session.listener?.stop() ?? []
+        do {
+            let (recording, video) = try await Self.make(
+                folder: session.folder, told: told, again: session.again, at: session.at, info: PhoneFacts.info(), drafts: drafts
+            )
+            guard self.session === session else { return drafts.remove(recording.bug.localID) }
+            session.wave.end(ready: UIApplication.shared.applicationState != .active)
+            close(session, removing: true)
+            phase = .ready(recording, video)
+        } catch {
+            guard self.session === session else { return }
+            // The pieces stay on the phone, and Moth tries again when it next opens.
+            close(session, removing: false)
+            fail("Moth couldn’t put the recording together.")
+        }
+    }
+
+    private func close(_ session: Session, removing: Bool) {
+        if self.session === session { self.session = nil }
+        session.engine?.onEvent = nil
+        let engine = session.engine, listener = session.listener
+        Task {
+            _ = await listener?.stop()
+            await engine?.stop()
+            if removing { session.folder.remove() }
+        }
+        session.voice?.stop()
+        session.wave.end(ready: false)
+        if removing, let container = container() { SessionFolder.clearCurrent(in: container) }
+    }
+
+    private func fail(_ sentence: String) {
+        if let session { close(session, removing: true) }
+        level = 0
+        phase = .failed(sentence)
+    }
+
+    // MARK: Putting it together
+
+    /// Turns the pieces in a folder into a saved draft.
+    nonisolated static func make(
+        folder: SessionFolder, told: [(app: LinkApp, event: Event)], again: Bug?, at: Date, info: Info, drafts: Drafts
+    ) async throws -> (Recording, URL) {
+        guard let notes = ScreenNotes.read(folder), notes.duration > 0 else { throw CocoaError(.fileReadNoSuchFile) }
+        var pieces = VoiceRecorder.pieces(in: folder.url)
+        if let voice = notes.voice {
+            pieces.append(VoicePiece(file: folder.broadcastVoice.lastPathComponent, start: voice.start, duration: voice.duration, source: .broadcast))
+        }
+        // First without the early words, only to know which pieces count at all.
+        let used = Set(Timeline(videoStart: pieces.map(\.start).min().map { min($0, notes.start) } ?? notes.start,
+                                videoDuration: .greatestFiniteMagnitude.squareRoot(), pieces: pieces, spokeAt: nil).voice.map(\.file))
+        var spoken: [String: [Word]] = [:]
+        for piece in pieces where used.contains(piece.file) {
+            spoken[piece.file] = await Transcriber.words(in: folder.url.appending(path: piece.file))
+        }
+        let first = pieces.compactMap { piece in spoken[piece.file]?.first.map { piece.start + $0.start } }.min()
+        let line = Timeline(videoStart: notes.start, videoDuration: notes.duration, pieces: pieces, spokeAt: first)
+
+        let words = line.voice.flatMap { insert -> [Word] in
+            let move = insert.at - insert.from
+            return (spoken[insert.file] ?? []).filter { ($0.start + $0.end) / 2 >= insert.from && ($0.start + $0.end) / 2 < insert.from + insert.duration }
+                .map { Word(text: $0.text, start: max($0.start + move, 0), end: min($0.end + move, line.duration)) }
+        }
+        let events = told.compactMap { item -> Event? in
+            var event = item.event
+            guard let at = line.place(event.at) else { return nil }
+            event.at = at
+            return Sanitizer.event(event)
+        }
+        let own = Bundle.main.bundleIdentifier ?? ""
+        let app = AppGuess.name(told: told.map(\.app.name), seen: notes.apps.map(\.app), own: own)
+        var info = info
+        info.app = app
+        if let source = told.first(where: { $0.app.name == app })?.app { (info.version, info.build) = (source.version, source.build) }
+
+        let bug = Bug(
+            app: again?.app ?? app, quote: Quote.pick(from: words) ?? "", duration: line.duration, recordedAt: at,
+            again: again.flatMap { $0.id > 0 ? $0.id : nil }
+        )
+        let recording = Recording(bug: bug, words: words, events: events, info: info)
+        try drafts.make(bug.localID)
+        let video = drafts.video(bug.localID)
+        do {
+            try await Composer.join(folder: folder, notes: notes, line: line, to: video)
+            try drafts.save(recording)
+        } catch {
+            drafts.remove(bug.localID)
+            throw error
+        }
+        return (recording, video)
+    }
+
+    /// What a closed or crashed app left behind, and broadcasts started without Moth, become drafts.
+    private func recover() async {
+        guard let container = container() else { return }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: SessionFolder.root(in: container).path())) ?? []
+        for name in names {
+            let folder = SessionFolder(url: SessionFolder.root(in: container).appending(path: name, directoryHint: .isDirectory))
+            guard session?.folder.url.lastPathComponent != name else { continue }
+            // Still being written? The extension touches its film every two seconds.
+            let touched = (try? FileManager.default.attributesOfItem(atPath: folder.screen.path())[.modificationDate]) as? Date
+            if ScreenNotes.read(folder)?.finished != true, let touched, touched.timeIntervalSinceNow > -10 { continue }
+            guard await BroadcastEngine.rescue(folder) else {
+                if session?.folder.url.lastPathComponent != name { folder.remove() }
+                continue
+            }
+            let start = StartNote.read(folder)
+            if let (recording, video) = try? await Self.make(
+                folder: folder, told: [], again: start?.again, at: start?.at ?? touched ?? .now, info: PhoneFacts.info(), drafts: drafts
+            ) {
+                folder.remove()
+                if case .idle = phase { phase = .ready(recording, video) }
+            } else if let start, start.at.timeIntervalSinceNow < -7 * 86_400 {
+                folder.remove()
+            }
+        }
+    }
+}
+
+/// What the app knew at the first tap.
+private struct StartNote: Codable {
+    var at: Date
+    var again: Bug?
+
+    func write(_ folder: SessionFolder) throws { try MothJSON.encode(self).write(to: folder.start, options: .atomic) }
+
+    static func read(_ folder: SessionFolder) -> StartNote? {
+        (try? Data(contentsOf: folder.start)).flatMap { try? MothJSON.decode(StartNote.self, from: $0) }
+    }
+}

@@ -1,1 +1,192 @@
-// The hand-over between a recorded app and Moth. On its way.
+import Foundation
+import MothCore
+import MothWire
+import OSLog
+#if canImport(UIKit)
+import SwiftUI
+import UIKit
+#endif
+
+/// Gives Moth this app's logs, network calls, screens and taps while the screen is being recorded.
+///
+///     MothKit.start()
+///
+/// It does nothing at all unless Moth is on the same phone, signed by the same team: no hook is placed, nothing is
+/// kept, nothing is sent. For everyone else who has the app it's one Keychain look-up at launch.
+public enum MothKit {
+    /// Call once, early. `name` goes on the bug; without one it's the last part of the bundle identifier.
+    @MainActor public static func start(name: String? = nil) {
+        guard Hub.shared.key == nil, let key = LinkKey.read() else { return }
+        let bundle = Bundle.main.bundleIdentifier ?? ""
+        let facts = Bundle.main.infoDictionary ?? [:]
+        let app = LinkApp(
+            name: name ?? bundle.split(separator: ".").last.map(String.init) ?? "app", bundle: bundle,
+            version: facts["CFBundleShortVersionString"] as? String ?? "", build: facts["CFBundleVersion"] as? String ?? ""
+        )
+        begin(key: key, app: app)
+    }
+
+    /// Everything after the key was found. Tests come in here.
+    @MainActor static func begin(key: Data, app: LinkApp, port: UInt16 = LinkPlace.port) {
+        Hub.shared.set(key: key, app: app, port: port)
+        NetworkWatch.install()
+        #if canImport(UIKit)
+        TapWatch.install()
+        ScreenWatch.install()
+        RecordingWatch.shared.start()
+        #endif
+    }
+
+    public enum Level: String, Sendable { case debug, info, warn, error }
+
+    /// A line for the log. `Logger` and `os_log` lines arrive by themselves; this is for anything else.
+    public static func log(_ message: @autoclosure () -> String, level: Level = .info) {
+        guard Hub.shared.isOn else { return }
+        Hub.shared.add(Event(at: LinkPlace.hostTime, kind: .log, title: message(), level: level.rawValue))
+    }
+
+    /// The screen that just opened. Screens with a navigation title are noticed by themselves.
+    public static func screen(_ name: @autoclosure () -> String) {
+        guard Hub.shared.isOn else { return }
+        Hub.shared.add(Event(at: LinkPlace.hostTime, kind: .screen, title: name()))
+    }
+
+    /// What the server said when a call failed, for calls whose contents MothKit can't see by itself, like those of a
+    /// session with its own delegate. Ignored for a call that went well.
+    public static func contents(_ data: Data, of response: URLResponse?) {
+        guard Hub.shared.isOn, let response = response as? HTTPURLResponse, response.statusCode >= 400 else { return }
+        NetworkWatch.keep(data, for: response)
+    }
+}
+
+#if canImport(UIKit)
+extension View {
+    /// Names this screen on the bug's timeline.
+    public func mothScreen(_ name: String) -> some View {
+        onAppear { MothKit.screen(name) }
+    }
+}
+#endif
+
+/// Holds what happened until it's sent, and does the sending.
+final class Hub: @unchecked Sendable {
+    static let shared = Hub()
+    /// If Moth doesn't answer, no more than this waits in memory.
+    static let most = 2000
+
+    private let lock = NSLock()
+    private var settings: (key: Data, app: LinkApp, port: UInt16)?
+    private var on = false
+    private var waiting: [Event] = []
+    private var work: Task<Void, Never>?
+
+    var key: Data? { lock.withLock { settings?.key } }
+    /// Whether the screen is being recorded. Everything asks this first.
+    var isOn: Bool { lock.withLock { on } }
+
+    func set(key: Data, app: LinkApp, port: UInt16) { lock.withLock { settings = (key, app, port) } }
+
+    /// Cleans an event here, before anything of it is kept.
+    func add(_ event: Event) {
+        let clean = Sanitizer.event(event)
+        lock.withLock {
+            guard on else { return }
+            if waiting.count >= Self.most { waiting.removeFirst(Self.most / 10) }
+            waiting.append(clean)
+        }
+    }
+
+    func turn(on wanted: Bool) {
+        lock.withLock {
+            guard on != wanted, let settings else { return }
+            on = wanted
+            if wanted {
+                waiting = []
+                work?.cancel()
+                work = Task.detached(priority: .utility) { [weak self] in await self?.run(settings) }
+            }
+            // Turned off, the loop sends what's left and ends by itself.
+        }
+    }
+
+    private func take() -> [Event] {
+        lock.withLock {
+            defer { waiting = [] }
+            return waiting
+        }
+    }
+
+    private func run(_ settings: (key: Data, app: LinkApp, port: UInt16)) async {
+        let queue = DispatchQueue(label: "com.pndaman.moth.kit", qos: .utility)
+        let logs = LogWatch()
+        while isOn, !Task.isCancelled {
+            let connection = LinkConnection(port: settings.port)
+            do {
+                try await connection.open(on: queue)
+                // Proves it's Moth before a word about this app is said.
+                let sender = try await connection.greet(key: settings.key)
+                try await sender.send(.about(settings.app))
+                while !Task.isCancelled {
+                    let last = !isOn
+                    logs.collect { self.add($0) } 
+                    // The frame has to stay well under the link's limit, whatever is in the events.
+                    for batch in Self.batches(take()) { try await sender.send(.events(batch)) }
+                    if last { break }
+                    try await Task.sleep(for: .milliseconds(400))
+                }
+                await sender.close()
+            } catch {
+                connection.close()
+                // The app may have been recorded by something else, like Apple's own recorder. Knock again now and then.
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        _ = take()
+    }
+
+    static func batches(_ events: [Event], most: Int = 300_000) -> [[Event]] {
+        var result: [[Event]] = [], size = 0
+        for event in events {
+            let own = 300 + event.title.utf8.count * 2 + (event.detail?.utf8.count ?? 0) * 2
+            if result.isEmpty || size + own > most {
+                result.append([])
+                size = 0
+            }
+            result[result.count - 1].append(event)
+            size += own
+        }
+        return result
+    }
+}
+
+/// Reads this app's own lines from the system log, without touching how it logs.
+final class LogWatch {
+    private let store = try? OSLogStore(scope: .currentProcessIdentifier)
+    private var last = Date.now.addingTimeInterval(-0.5)
+    private var seen: Set<Int> = []
+
+    func collect(_ found: (Event) -> Void) {
+        guard let store, let entries = try? store.getEntries(at: store.position(date: last)) else { return }
+        let now = Date.now, host = LinkPlace.hostTime
+        var newest = last, atNewest: Set<Int> = []
+        for case let entry as OSLogEntryLog in entries where entry.date >= last {
+            // The store can start a little early, and gives the last moment's lines again.
+            var hasher = Hasher()
+            hasher.combine(entry.date)
+            hasher.combine(entry.composedMessage)
+            let mark = hasher.finalize()
+            if seen.contains(mark) { atNewest.insert(mark); continue }
+            if entry.date > newest { (newest, atNewest) = (entry.date, []) }
+            if entry.date == newest { atNewest.insert(mark) }
+            // Apple's frameworks log hundreds of lines a second in every app.
+            guard !entry.subsystem.hasPrefix("com.apple."), !entry.subsystem.isEmpty || entry.sender == ProcessInfo.processInfo.processName else { continue }
+            let level: MothKit.Level = switch entry.level {
+            case .debug: .debug
+            case .error, .fault: .error
+            default: .info
+            }
+            found(Event(at: host - now.timeIntervalSince(entry.date), kind: .log, title: entry.composedMessage, level: level.rawValue))
+        }
+        (last, seen) = (newest, atNewest)
+    }
+}
