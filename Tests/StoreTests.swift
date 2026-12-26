@@ -7,10 +7,13 @@ import Testing
 private actor YesGitHub: Transport {
     var isDown = false
     var uploads: [String] = []
+    var isSlow = false
+    func set(slow: Bool) { isSlow = slow }
     func set(down: Bool) { isDown = down }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try answer(request) }
     func upload(_ request: URLRequest, file: URL) async throws -> (Data, HTTPURLResponse) {
+        if isSlow { try await Task.sleep(for: .seconds(20)) }
         uploads.append(file.lastPathComponent)
         return try answer(request)
     }
@@ -19,7 +22,7 @@ private actor YesGitHub: Transport {
     private func answer(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         if isDown { throw URLError(.notConnectedToInternet) }
         let path = request.url!.path()
-        let body = path.hasSuffix("/issues") && request.httpMethod == "GET" ? "[]"
+        let body = path.hasSuffix("/moth-bugs") ? #"{"private":true}"# : path.hasSuffix("/issues") && request.httpMethod == "GET" ? "[]"
             : path.contains("/releases") ? #"{"id":5,"html_url":"https://github.com/x","assets":[]}"#
             : #"{"number":9,"title":"x","body":"","state":"open","labels":[],"created_at":"2026-12-26T19:00:00Z"}"#
         return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
@@ -58,6 +61,40 @@ private actor YesGitHub: Transport {
 
         try await store.works(store.bugs[0])
         #expect(store.bugs.map(\.state) == [.done])
+    }
+
+    /// It's on its way when he notices a password and covers it. Only the covered one may arrive.
+    @Test func theLastEditWins() async throws {
+        let folder = try Film.folder(), drafts = Drafts(root: Film.file("drafts")), github = YesGitHub()
+        _ = try await Film.screen(in: folder, seconds: 1)
+        var (recording, video) = try await MothRecorder.make(folder: folder, told: [], again: nil, at: .now, info: Info(), drafts: drafts)
+        let store = GitHubStore(drafts: drafts, films: Films(root: Film.file("films")), transport: github, token: "t"), id = recording.bug.localID
+        await github.set(slow: true)
+        let open = recording
+        let first = Task { try await store.send(open, video: video) }
+        for _ in 0..<200 where !drafts.isExported(id, as: open.edit) { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(drafts.isExported(id, as: open.edit))
+        recording.edit.hides = [Hide(x: 0, y: 0, width: 1, height: 1)]
+        await github.set(slow: false)
+        try await store.send(recording, video: video)
+        await #expect(throws: (any Error).self) { try await first.value }
+        #expect(await github.uploads.count == 1)
+        #expect(store.failed.isEmpty && store.bugs.map(\.state) == [.sent])
+    }
+
+    @Test func holdsWhatHeOpens() async throws {
+        let folder = try Film.folder(), drafts = Drafts(root: Film.file("drafts")), github = YesGitHub()
+        _ = try await Film.screen(in: folder, seconds: 1)
+        let (recording, video) = try await MothRecorder.make(folder: folder, told: [], again: nil, at: .now, info: Info(), drafts: drafts)
+        let store = GitHubStore(drafts: drafts, films: Films(root: Film.file("films")), transport: github, token: "t")
+        await github.set(down: true)
+        await #expect(throws: URLError.self) { try await store.send(recording, video: video) }
+        store.hold(store.bugs[0])
+        await github.set(down: false)
+        store.retry()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(store.bugs.map(\.state) == [.draft])
+        #expect(await github.uploads.isEmpty)
     }
 
     @Test func needsAToken() async throws {

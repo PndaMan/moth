@@ -27,7 +27,7 @@ enum SoundTracks {
 /// Joins the film and the voice into one local video, without encoding anything again.
 enum Composer {
     static func join(folder: SessionFolder, notes: ScreenNotes, line: Timeline, to target: URL) async throws {
-        let film = AVURLAsset(url: folder.screen)
+        let film = AVURLAsset(url: try await hasPicture(folder.screen) ? folder.screen : folder.still)
         guard let picture = try await film.loadTracks(withMediaType: .video).first else { throw CocoaError(.fileReadCorruptFile) }
         let composition = AVMutableComposition()
         guard let out = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
@@ -92,14 +92,14 @@ enum Composer {
         try await session.export(to: target, as: .mov)
     }
 
-    /// Whether the film has a picture to show.
-    static func isReadable(_ film: URL) async -> Bool {
-        let asset = AVURLAsset(url: film)
-        guard let track = try? await asset.loadTracks(withMediaType: .video).first, let range = try? await track.load(.timeRange),
-              range.duration.seconds > 0 else { return false }
-        let maker = AVAssetImageGenerator(asset: asset)
-        maker.requestedTimeToleranceAfter = .positiveInfinity
-        return (try? await maker.image(at: range.start)) != nil
+    /// Whether there's a picture in the film at all. Throws if that can't be told right now, for instance because Moth
+    /// just left the front: then it's worth another try later.
+    static func hasPicture(_ film: URL) async throws -> Bool {
+        guard FileManager.default.fileExists(atPath: film.path()) else { return false }
+        do {
+            guard let track = try await AVURLAsset(url: film).loadTracks(withMediaType: .video).first else { return false }
+            return try await track.load(.timeRange).duration.seconds > 0
+        } catch let error as AVError where [.fileFormatNotRecognized, .fileFailedToParse, .failedToParse].contains(error.code) { return false }
     }
 
     /// Stands in for a film that got lost, so his voice still becomes a bug.
@@ -115,8 +115,8 @@ enum Composer {
             ])
             text.draw(at: CGPoint(x: (size.width - text.size().width) / 2, y: size.height * 0.45))
         }
-        try? FileManager.default.removeItem(at: folder.screen)
-        let writer = try AVAssetWriter(outputURL: folder.screen, fileType: .mov)
+        try? FileManager.default.removeItem(at: folder.still)
+        let writer = try AVAssetWriter(outputURL: folder.still, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
         ])

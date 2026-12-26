@@ -191,6 +191,7 @@ private final class SoundFile {
     }
 
     func add(_ buffer: CMSampleBuffer) -> Bool {
+        guard writer.status == .writing else { return false }
         let time = CMSampleBufferGetPresentationTimeStamp(buffer)
         if span == nil {
             writer.startSession(atSourceTime: time)
@@ -202,6 +203,8 @@ private final class SoundFile {
     }
 
     func close() -> AVAssetWriter? {
+        // AVFoundation raises an exception for anything asked of a writer that has failed.
+        guard writer.status == .writing else { return nil }
         guard span != nil else {
             writer.cancelWriting()
             return nil

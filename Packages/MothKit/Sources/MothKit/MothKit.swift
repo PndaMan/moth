@@ -91,6 +91,10 @@ final class Hub: @unchecked Sendable {
     private var isClosing = false
     private var waiting: [Event] = []
     private var work: Task<Void, Never>?
+    /// Taking secrets out of a long line takes a moment, and the app may be drawing.
+    private let cleaning = DispatchQueue(label: "com.pndaman.moth.clean", qos: .utility)
+    /// The longest title worth reading. More than the sanitizer keeps, so a secret can't be cut in half unseen.
+    static let longest = 4096
 
     var key: Data? { lock.withLock { settings?.key } }
     /// Whether the screen is being recorded. Everything asks this first.
@@ -100,12 +104,22 @@ final class Hub: @unchecked Sendable {
 
     /// Cleans an event here, before anything of it is kept.
     func add(_ event: Event, late: Bool = false) {
-        let clean = Sanitizer.event(event)
-        lock.withLock {
-            guard on || late && isClosing else { return }
-            if waiting.count >= Self.most { waiting.removeFirst(Self.most / 10) }
-            waiting.append(clean)
+        guard lock.withLock({ on || late && isClosing }) else { return }
+        cleaning.async { [self] in
+            var short = event
+            if short.title.utf8.count > Self.longest { short.title = String(short.title.prefix(Self.longest).dropLast(400)) }
+            let clean = Sanitizer.event(short)
+            lock.withLock {
+                guard on || isClosing else { return }
+                if waiting.count >= Self.most { waiting.removeFirst(Self.most / 10) }
+                waiting.append(clean)
+            }
         }
+    }
+
+    /// Returns once everything added so far is clean.
+    private func settle() async {
+        await withCheckedContinuation { done in cleaning.async { done.resume() } }
     }
 
     func turn(on wanted: Bool) {
@@ -131,39 +145,63 @@ final class Hub: @unchecked Sendable {
 
     private func run(_ settings: Settings) async {
         let queue = DispatchQueue(label: "com.pndaman.moth.kit", qos: .utility)
-        // Reading the system log can take seconds, and nothing else may wait for it.
-        let logs = Task.detached(priority: .utility) { [weak self] in
-            let watch = LogWatch(skipping: settings.skipping)
-            while let self, !Task.isCancelled {
-                let last = !self.isOn
-                watch.collect { self.add($0, late: true) }
-                if last { return }
-                try? await Task.sleep(for: .milliseconds(500))
-            }
-        }
-        defer { logs.cancel() }
+        let watch = LogWatch(skipping: settings.skipping)
+        var misses = 0
         while isOn, !Task.isCancelled {
             let connection = LinkConnection(port: settings.port)
+            var logs: Task<Void, Never>?
+            defer { logs?.cancel() }
             do {
                 try await connection.open(on: queue)
                 // Proves it's Moth before a word about this app is said.
                 let sender = try await connection.greet(key: settings.key)
                 try await sender.send(.about(settings.app))
+                misses = 0
+                // Only now, because reading the system log costs something and it may have been anyone's recording.
+                // Reading can take seconds, and nothing else may wait for it.
+                let reading = Task.detached(priority: .utility) { [weak self] in
+                    while let self, !Task.isCancelled {
+                        let last = !self.isOn
+                        watch.collect { self.add($0, late: true) }
+                        if last { return }
+                        try? await Task.sleep(for: .milliseconds(500))
+                    }
+                }
+                logs = reading
+                var beats = 0
                 while isOn, !Task.isCancelled {
                     try await flush(to: sender)
+                    beats += 1
+                    // With nothing to say, this is how it notices that Moth has stopped listening.
+                    if beats % 10 == 0 { try await sender.send(.events([])) }
                     try await Task.sleep(for: .milliseconds(300))
                 }
+                await settle()
                 try await flush(to: sender)
-                await logs.value
+                await reading.value
+                await settle()
                 try await flush(to: sender)
                 await sender.close()
             } catch {
                 connection.close()
+                logs?.cancel()
+                await logs?.value
+                misses += 1
+                // Behind another app it can't see that the recording ended. Back in front, it looks again.
+                if misses >= 2, await !Self.isInFront() { turn(on: false) }
                 // The app may have been recorded by something else, like Apple's own recorder. Knock again now and then.
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .seconds(misses < 5 ? 2 : 10))
             }
         }
         lock.withLock { if !on { (isClosing, waiting) = (false, []) } }
+    }
+
+    @MainActor private static func isInFront() -> Bool {
+        #if canImport(UIKit)
+        UIApplication.shared.applicationState == .active
+        #else
+        true
+        #endif
     }
 
     /// The frame has to stay well under the link's limit, whatever is in the events.
@@ -187,7 +225,8 @@ final class Hub: @unchecked Sendable {
 }
 
 /// Reads this app's own lines from the system log, without touching how it logs.
-final class LogWatch {
+final class LogWatch: @unchecked Sendable {
+    // One reader at a time: the next one starts after the last has ended.
     private let store = try? OSLogStore(scope: .currentProcessIdentifier)
     private let skipping: Set<String>
     private var last = Date.now.addingTimeInterval(-0.5)

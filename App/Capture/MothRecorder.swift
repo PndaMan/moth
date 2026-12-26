@@ -50,6 +50,7 @@ import UIKit
         self.drafts = drafts
         self.engine = engine
         self.container = container
+        Away.start()
         // A broadcast can also begin without Moth, from Control Center, or outlive it.
         Signal.finished.always { [weak self] in Task { @MainActor in await self?.recover() } }
         Task { [weak self] in
@@ -170,6 +171,7 @@ import UIKit
     }
 
     private func finish(_ session: Session) async {
+        guard self.session === session else { return }
         phase = .finishing
         session.wave.show(.finishing)
         // He may be in another app, so ask iOS for the time to end this properly.
@@ -193,9 +195,20 @@ import UIKit
             guard self.session === session else { return }
         }
         do {
-            let (recording, video) = try await Self.make(
-                folder: session.folder, told: told, again: session.again, at: session.at, info: PhoneFacts.info(), drafts: drafts
-            )
+            var made: (Recording, URL)?
+            while made == nil {
+                do {
+                    let time = BackgroundTime()
+                    defer { time.end() }
+                    made = try await Self.make(
+                        folder: session.folder, told: told, again: session.again, at: session.at, info: PhoneFacts.info(), drafts: drafts
+                    )
+                } catch is Interrupted {
+                    while Away.isAway { try? await Task.sleep(for: .milliseconds(250)) }
+                    guard self.session === session else { return }
+                }
+            }
+            guard let (recording, video) = made else { return }
             guard self.session === session else { return drafts.remove(recording.bug.localID) }
             session.wave.end(ready: UIApplication.shared.applicationState != .active)
             close(session, removing: true)
@@ -214,7 +227,9 @@ import UIKit
         let engine = session.engine, listener = session.listener, name = session.folder.url.lastPathComponent
         if removing { leaving.insert(name) }
         Task {
-            _ = await listener?.stop()
+            let told = await listener?.stop() ?? []
+            // What `finish` didn't get to take, for whoever puts this together later.
+            if !removing, !told.isEmpty { Told.write(told.map { Told(app: $0.app, event: $0.event) }, to: session.folder) }
             await engine?.stop()
             if removing { session.folder.remove() }
             leaving.remove(name)
@@ -238,7 +253,8 @@ import UIKit
     ) async throws -> (Recording, URL) {
         var pieces = VoiceRecorder.pieces(in: folder.url)
         guard await BroadcastEngine.rescue(folder), let notes = ScreenNotes.read(folder) else { throw CocoaError(.fileReadNoSuchFile) }
-        if await !Composer.isReadable(folder.screen) {
+        let away = await Away.times
+        if try await !Composer.hasPicture(folder.screen) {
             guard !pieces.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
             try await Composer.still(in: folder)
         }
@@ -250,7 +266,10 @@ import UIKit
                                 videoDuration: .greatestFiniteMagnitude.squareRoot(), pieces: pieces, spokeAt: nil).voice.map(\.file))
         var spoken: [String: [Word]] = [:]
         for piece in pieces where used.contains(piece.file) {
-            spoken[piece.file] = await Transcriber.words(in: folder.url.appending(path: piece.file))
+            let words = await Transcriber.words(in: folder.url.appending(path: piece.file))
+            // His words are worth a second try if it was only iOS that stopped the first.
+            if words == nil, await Away.happened(since: away) { throw Interrupted() }
+            spoken[piece.file] = words ?? []
         }
         var first = pieces.compactMap { piece in spoken[piece.file]?.first.map { piece.start + $0.start } }.min()
         if spoken.values.allSatisfy(\.isEmpty) {
@@ -266,17 +285,18 @@ import UIKit
             return (spoken[insert.file] ?? []).filter { ($0.start + $0.end) / 2 >= insert.from && ($0.start + $0.end) / 2 < insert.from + insert.duration }
                 .map { Word(text: $0.text, start: max($0.start + move, 0), end: min($0.end + move, line.duration)) }
         }
-        let events = told.compactMap { item -> Event? in
+        let there = told.filter { line.place($0.event.at) != nil }
+        let events = there.compactMap { item -> Event? in
             var event = item.event
             guard let at = line.place(event.at) else { return nil }
             event.at = at
             return Sanitizer.event(event)
         }
         let own = Bundle.main.bundleIdentifier ?? ""
-        let app = AppGuess.name(told: told.map(\.app.name), seen: notes.apps.map(\.app), own: own)
+        let app = AppGuess.name(told: there.map(\.app.name), seen: notes.apps.map(\.app), own: own)
         var info = info
         info.app = app
-        if let source = told.first(where: { $0.app.name == app })?.app { (info.version, info.build) = (source.version, source.build) }
+        if let source = there.first(where: { $0.app.name == app })?.app { (info.version, info.build) = (source.version, source.build) }
 
         let bug = Bug(
             app: again?.app ?? app, quote: Quote.pick(from: words) ?? "", duration: line.duration, recordedAt: at,
@@ -302,7 +322,7 @@ import UIKit
         isRecovering = true
         defer { isRecovering = false }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: SessionFolder.root(in: container).path())) ?? []
-        for name in names {
+        for name in names where !Away.isAway {
             let folder = SessionFolder(url: SessionFolder.root(in: container).appending(path: name, directoryHint: .isDirectory))
             guard session?.folder.url.lastPathComponent != name, !leaving.contains(name) else { continue }
             let touched = (try? FileManager.default.attributesOfItem(atPath: folder.screen.path())[.modificationDate]) as? Date
@@ -312,10 +332,14 @@ import UIKit
                 if folder.isFilming() { continue }
             }
             guard await BroadcastEngine.rescue(folder) else {
-                if session?.folder.url.lastPathComponent != name, !leaving.contains(name) { folder.remove() }
+                // A broadcast that has only just begun has no picture yet, and his voice alone isn't thrown away at once.
+                let keep: TimeInterval = VoiceRecorder.pieces(in: folder.url).isEmpty ? 60 : 7 * 86_400
+                if session?.folder.url.lastPathComponent != name, !leaving.contains(name), folder.age > keep { folder.remove() }
                 continue
             }
             let start = StartNote.read(folder)
+            let time = BackgroundTime()
+            defer { time.end() }
             if let (recording, video) = try? await Self.make(
                 folder: folder, told: Told.read(folder), again: start?.again, at: start?.at ?? touched ?? .now, info: PhoneFacts.info(), drafts: drafts
             ) {
