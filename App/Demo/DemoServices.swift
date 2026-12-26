@@ -43,7 +43,7 @@ struct DemoError: LocalizedError {
         if mood == .busy, let index = bugs.firstIndex(where: { $0.state == .fixing }) { bugs[index].state = .sending }
         if mood == .checked { for index in bugs.indices where bugs[index].state == .fixed { bugs[index].state = .done } }
         for clip in Demo.all { kept[clip.recording.bug.localID] = (clip.recording, clip.url) }
-        Task { for clip in Demo.all { await Stills.shared.make(clip.recording, video: clip.url, focus: clip.focus) } }
+        Task { for clip in Demo.all + [Demo.sent] { await Stills.shared.make(clip.recording, video: clip.url, focus: clip.focus) } }
     }
 
     func refresh() async { try? await Task.sleep(for: .milliseconds(300)) }

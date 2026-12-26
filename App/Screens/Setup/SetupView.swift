@@ -97,16 +97,21 @@ struct SetupRow<Action: View>: View {
     var title: LocalizedStringKey
     var ready: Bool
     @ViewBuilder var action: Action
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        HStack(spacing: 14) {
+        let layout = type.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 14))
+        layout {
+            HStack(spacing: 14) {
             Image(systemName: symbol)
                 .font(.system(size: 18, weight: .semibold))
                 .frame(width: 28)
                 .foregroundStyle(ready ? Color.lime : .white)
                 .accessibilityHidden(true)
-            Text(title).font(.body.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8)
-            Spacer(minLength: 8)
+            Text(title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6)
+            Spacer(minLength: 0)
+            }
             if ready {
                 Image(systemName: "checkmark")
                     .font(.system(size: 18, weight: .bold))

@@ -42,6 +42,8 @@ struct PillButtonStyle: ButtonStyle {
         configuration.label
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.white)
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 16)
             .frame(minHeight: 36)
             .background(.white.opacity(configuration.isPressed ? 0.3 : 0.18), in: .capsule)

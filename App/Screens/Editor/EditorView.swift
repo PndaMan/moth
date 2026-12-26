@@ -45,6 +45,8 @@ private struct EditorScreen: View {
         }
         .foregroundStyle(.white)
         .background(.black)
+        // The recording has a clock of its own up there.
+        .statusBarHidden()
         .defersSystemGestures(on: editor.tool == .trim ? [] : .bottom)
         .persistentSystemOverlays(editor.marking ? .hidden : .automatic)
         .task { await editor.playback.load() }
@@ -131,6 +133,7 @@ private struct EditorScreen: View {
                     .disabled(model.handingOver)
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     private var appMenu: some View {

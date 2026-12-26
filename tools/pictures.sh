@@ -9,12 +9,17 @@ mkdir -p "$out"
 [ "$id" = booted ] || xcrun simctl bootstatus "$id" -b >/dev/null
 xcrun simctl status_bar "$id" override --time 21:04 --batteryState charged --batteryLevel 80 --cellularBars 4 --wifiBars 3
 xcrun simctl ui "$id" appearance dark
+xcrun simctl spawn "$id" defaults write -g AppleLocale en_ZA
 xcrun simctl install "$id" "$app"
 
-shoot() { # screen, file, wait
+shoot() { # screen, file
   xcrun simctl launch --terminate-running-process "$id" "$bundle" -demo -screen "$1" >/dev/null
-  sleep "${3:-3}"
-  xcrun simctl io "$id" screenshot --type=png "$out/$2.png" >/dev/null 2>&1
+  # A busy machine can take a while to draw the first frame. An all-black picture is a small file: look again.
+  for wait in 3 3 5; do
+    sleep "$wait"
+    xcrun simctl io "$id" screenshot --type=png "$out/$2.png" >/dev/null 2>&1
+    [ "$(stat -f %z "$out/$2.png")" -gt 120000 ] && break
+  done
   sips -s format jpeg -s formatOptions 82 "$out/$2.png" --out "$out/$2.jpg" >/dev/null && unlink "$out/$2.png"
 }
 

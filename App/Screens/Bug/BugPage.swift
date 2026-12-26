@@ -152,7 +152,7 @@ struct BugPage: View {
             .padding(.top, 44)
             .padding(.bottom, 8)
             .background {
-                LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .center)
+                LinearGradient(colors: [.clear, .black.opacity(0.92)], startPoint: .top, endPoint: .init(x: 0.5, y: 0.45))
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
             }

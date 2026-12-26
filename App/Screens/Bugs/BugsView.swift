@@ -10,6 +10,11 @@ struct BugsView: View {
     @State private var working: Set<UUID> = []
     @State private var connecting = false
 
+    /// Whether the last problem is about the token, and not about the connection.
+    private func needsToken(_ sentence: String) -> Bool {
+        model.services.github.repo == nil || [GitHubError.signedOut, .noAccess].map(\.sentence).contains(sentence)
+    }
+
     private var ready: [Bug] { model.bugs.filter { $0.state == .fixed } }
     private var fixing: [Bug] { model.bugs.filter { [.draft, .sending, .sent, .fixing].contains($0.state) } }
     private var done: [Bug] { model.bugs.filter { $0.state == .done } }
@@ -50,7 +55,17 @@ struct BugsView: View {
             .padding(.trailing, 20)
             .padding(.top, 4)
         }
-        .overlay(alignment: .bottom) { RecordButton().padding(.bottom, 8) }
+        .overlay(alignment: .bottom) {
+            RecordButton()
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 50)
+                .background {
+                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+        }
         .background { Backdrop(image: (ready.first ?? fixing.first ?? done.first).flatMap { Stills.shared[$0]?.image }) }
         .foregroundStyle(.white)
         .toolbarVisibility(.hidden, for: .navigationBar)
@@ -64,12 +79,14 @@ struct BugsView: View {
 
     /// GitHub didn't answer. The bugs below are the ones from last time.
     private func trouble(_ sentence: String) -> some View {
-        Button { connecting = true } label: {
+        Button {
+            if needsToken(sentence) { connecting = true } else { Task { await model.store.refresh() } }
+        } label: {
             HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.trouble)
                 Text(verbatim: sentence).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Color.quiet)
+                Image(systemName: needsToken(sentence) ? "chevron.right" : "arrow.clockwise").font(.subheadline.weight(.bold)).foregroundStyle(Color.quiet)
             }
             .font(.callout.weight(.semibold))
             .padding(.horizontal, 18)
@@ -228,6 +245,7 @@ private struct CheckCard: View {
             .disabled(busy)
             .padding(16)
         }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityElement(children: .contain)
     }
 }
@@ -242,6 +260,7 @@ struct CardButtonStyle: ButtonStyle {
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .foregroundStyle(main ? Color.limeInk : .white)
+            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 52)
             .background(main ? AnyShapeStyle(Color.lime) : AnyShapeStyle(.white.opacity(0.2)), in: .capsule)
             .contentShape(.capsule)
@@ -285,6 +304,8 @@ private struct BugTile: View {
                 .padding(11)
             }
             .overlay(alignment: .topTrailing) { mark.padding(10) }
+            // The tile keeps its size, so its words can only grow so far. The page behind it grows all the way.
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .clipShape(.rect(cornerRadius: 24, style: .continuous))
             .contentShape(.rect(cornerRadius: 24, style: .continuous))
             .accessibilityElement(children: .combine)

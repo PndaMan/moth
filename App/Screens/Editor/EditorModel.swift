@@ -17,7 +17,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .trim: "timeline.selection"
-        case .draw: "pencil.tip"
+        case .draw: "scribble.variable"
         case .hide: "eye.slash"
         }
     }

@@ -11,7 +11,9 @@ struct ControlGuide: View {
         VStack(spacing: 26) {
             GuidePhone(step: step)
                 .frame(width: 190, height: 300)
-                .padding(.top, 34)
+                .scaleEffect(1.3)
+                .frame(width: 247, height: 390)
+                .padding(.top, 36)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(steps.indices, id: \.self) { index in

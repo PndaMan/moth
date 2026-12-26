@@ -89,6 +89,7 @@ struct VoiceMeter: View {
     var recorder: any Recorder
     var bars = 40
     @State private var levels: [Float] = []
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         VoiceWave(levels: Array(repeating: 0, count: max(0, bars - levels.count)) + levels)
@@ -96,7 +97,7 @@ struct VoiceMeter: View {
                 while !Task.isCancelled {
                     levels.append(recorder.level)
                     if levels.count > bars { levels.removeFirst(levels.count - bars) }
-                    try? await Task.sleep(for: .milliseconds(55))
+                    try? await Task.sleep(for: .milliseconds(still ? 400 : 55))
                 }
             }
             .accessibilityElement()

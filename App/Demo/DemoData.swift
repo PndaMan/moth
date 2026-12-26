@@ -15,7 +15,7 @@ enum Demo {
         hides: [Hide(x: 0.03, y: 0.823, width: 0.94, height: 0.07)]))
 
     static let sent = clip("album-sent", album(state: .sent, id: 41, key: 3), focus: 0.69)
-    static let checking = clip("album-sent", bug("I tap the album and it’s just blank", "delune", 14, .fixed, 38, key: 4, hoursAgo: 12,
+    static let checking = clip("album-sent", bug("I tap the album and it’s just blank", "delune", 14, .fixed, 38, key: 4, hoursAgo: 11,
                                                   fix: answer("Songs load every time you open an album.", build: "58",
                                                               cause: "Going back and in again emptied the song list.", after: "after-album",
                                                               pullRequest: "https://github.com/PndaMan/delune/pull/231")),
@@ -108,7 +108,7 @@ enum Demo {
     }
 
     /// A circle drawn by hand around the empty track list.
-    static let circle: [CGPoint] = [(120, 586), (150, 552), (230, 540), (300, 556), (322, 592), (276, 626), (190, 634), (128, 612), (114, 574), (158, 542)]
+    static let circle: [CGPoint] = [(120.0, 586.0), (150, 552), (230, 540), (300, 556), (322, 592), (276, 626), (190, 634), (128, 612), (114, 574), (158, 542)]
         .map { CGPoint(x: $0.0 / 393, y: $0.1 / 852) }
 }
 #endif
