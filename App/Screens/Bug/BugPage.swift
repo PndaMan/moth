@@ -266,71 +266,22 @@ struct BugPage: View {
     }
 }
 
-/// How far the fix is, in one line under his words.
+/// What Claude said about it. Its final look waits for Aidan's pick; until then it only speaks up when it has to.
 struct StateLine: View {
     var bug: Bug
 
     var body: some View {
         switch bug.state {
-        case .sent, .fixing:
-            StepsBar(state: bug.state)
         case .fixed, .done:
             if let fix = bug.fix {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                        Text(fix.headline)
-                        if let link = fix.pullRequest {
-                            Spacer()
-                            Link(destination: link) {
-                                Image(systemName: "arrow.up.right.square").font(.title3).frame(width: 44, height: 28, alignment: .trailing)
-                            }
-                            .foregroundStyle(Color.quiet)
-                            .accessibilityLabel("Pull request")
-                        }
-                    }
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(Color.lime)
-                    Text(verbatim: fix.summary).font(.callout).lineLimit(2).minimumScaleFactor(0.85)
-                }
-            } else {
-                Label("Fixed", systemImage: "checkmark.circle.fill").font(.subheadline.weight(.bold)).foregroundStyle(Color.lime)
-            }
-        case .sending:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Sending").font(.subheadline.weight(.semibold))
+                Text(verbatim: fix.summary).font(.callout).foregroundStyle(Color.lime).lineLimit(2).minimumScaleFactor(0.85)
             }
         case .draft:
             Label("Not sent", systemImage: "exclamationmark.triangle.fill")
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(Color.trouble)
+        case .sending, .sent, .fixing:
+            EmptyView()
         }
-    }
-}
-
-/// Sent, Fixing, Fixed.
-struct StepsBar: View {
-    var state: BugState
-    private let steps: [BugState] = [.sent, .fixing, .fixed]
-    private var reached: Int { steps.firstIndex(of: state) ?? (state == .done ? 2 : -1) }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                VStack(alignment: .leading, spacing: 6) {
-                    Capsule().fill(index <= reached ? Color.lime : .white.opacity(0.24)).frame(height: 4)
-                    Text(step.title)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(index <= reached ? .white : Color.quiet)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                }
-            }
-        }
-        .animation(.smooth, value: state)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Progress")
-        .accessibilityValue(Text(state.title))
     }
 }

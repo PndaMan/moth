@@ -114,10 +114,3 @@ extension BugState {
         }
     }
 }
-
-extension Fix {
-    /// "Fixed in build 58", or just "Fixed" when the build isn't known.
-    var headline: LocalizedStringKey {
-        if let build { "Fixed in build \(build)" } else { "Fixed" }
-    }
-}
