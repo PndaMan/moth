@@ -3,16 +3,17 @@ import Foundation
 
 /// Keeps the Live Activity going: his voice as bars, the clock, and how far it is.
 @MainActor final class LiveWave {
-    private var activity: Activity<MothActivity>?
+    /// The activity's own object can't cross to where it updates, so its id stands in.
+    private var activity: String?
     private var state = MothActivity.ContentState(stage: .listening, since: .now, wave: [Float](repeating: 0, count: MothActivity.bars))
     private var beat: Task<Void, Never>?
     private var loudest: Float = 0
 
     func start() {
         // One left over from a crash would sit there for hours.
-        for old in Activity<MothActivity>.activities { Task { await old.end(nil, dismissalPolicy: .immediate) } }
+        for old in Activity<MothActivity>.activities.map(\.id) { Task { await Self.end(old, nil, .immediate) } }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        activity = try? Activity.request(attributes: MothActivity(), content: .init(state: state, staleDate: nil))
+        activity = try? Activity.request(attributes: MothActivity(), content: .init(state: state, staleDate: nil)).id
         beat = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -28,7 +29,7 @@ import Foundation
         if let since { state.since = since }
         if stage == .finishing || stage == .ready { beat?.cancel() }
         let state = state, activity = activity
-        Task { await activity?.update(.init(state: state, staleDate: nil)) }
+        Task { await Self.update(activity, state) }
     }
 
     /// Leaves "Ready" up for a while if he's elsewhere; otherwise it goes at once.
@@ -37,12 +38,20 @@ import Foundation
         if ready { state.stage = .ready }
         let state = state, activity = activity
         self.activity = nil
-        Task { await activity?.end(.init(state: state, staleDate: nil), dismissalPolicy: ready ? .after(.now + 15 * 60) : .immediate) }
+        Task { await Self.end(activity, state, ready ? .after(.now + 15 * 60) : .immediate) }
     }
 
     private func tick() async {
         state.wave = Array((state.wave + [loudest]).suffix(MothActivity.bars))
         loudest = 0
-        await activity?.update(.init(state: state, staleDate: nil))
+        await Self.update(activity, state)
+    }
+
+    private nonisolated static func update(_ id: String?, _ state: MothActivity.ContentState) async {
+        await Activity<MothActivity>.activities.first { $0.id == id }?.update(.init(state: state, staleDate: nil))
+    }
+
+    private nonisolated static func end(_ id: String?, _ state: MothActivity.ContentState?, _ policy: ActivityUIDismissalPolicy) async {
+        await Activity<MothActivity>.activities.first { $0.id == id }?.end(state.map { .init(state: $0, staleDate: nil) }, dismissalPolicy: policy)
     }
 }
