@@ -55,7 +55,7 @@ import ScreenCaptureKit
             try? FileManager.default.removeItem(at: folder.screen)
             let recording = SCRecordingOutputConfiguration()
             recording.outputURL = folder.screen
-            recording.outputFileType = .mp4
+            if recording.availableOutputFileTypes.contains(.mov) { recording.outputFileType = .mov }
             // Added before the start, so the first frame of the stream is the first one in the file. Its time lines
             // the film up with his voice; the file itself doesn't say when it began.
             try stream.addRecordingOutput(SCRecordingOutput(configuration: recording, delegate: ears))

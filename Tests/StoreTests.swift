@@ -41,8 +41,12 @@ private actor YesGitHub: Transport {
         #expect(store.failed[recording.bug.localID] == "No connection.")
         #expect(try await store.recording(for: store.bugs[0]).0.edit.trim == 0.5...1.5)
 
+        #expect(drafts.wantsSending(recording.bug.localID))
+
+        // Moth comes back later and goes on by itself.
         await github.set(down: false)
-        try await store.send(recording, video: video)
+        store.retry()
+        for _ in 0..<200 where store.bugs.map(\.state) != [.sent] { try await Task.sleep(for: .milliseconds(50)) }
         #expect(store.bugs.map(\.state) == [.sent])
         #expect(store.failed.isEmpty)
         #expect(store.bugs[0].id == 9)

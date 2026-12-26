@@ -2,6 +2,7 @@ import Foundation
 import MothCore
 import Observation
 import Security
+import UIKit
 
 /// His bugs, on GitHub and on this phone.
 @MainActor @Observable final class GitHubStore: BugStore {
@@ -33,6 +34,11 @@ import Security
         self.transport = transport
         self.token = token
         list = drafts.root.appending(path: "list.json")
+        Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).map({ _ in () }) {
+                self?.retry()
+            }
+        }
         // The list from last time, so the app never opens empty.
         if let data = try? Data(contentsOf: list), let saved = try? MothJSON.decode([Bug].self, from: data) { remote = saved }
         show()
@@ -61,6 +67,7 @@ import Security
         films.clean(olderThan: keepDays)
         defer { show() }
         guard token != nil else { return }
+        defer { retry() }
         do {
             remote = try await github.bugs()
             problem = nil
@@ -96,6 +103,8 @@ import Security
             try FileManager.default.copyItem(at: video, to: drafts.video(id))
         }
         try drafts.save(draft)
+        let triedBefore = drafts.wantsSending(id)
+        drafts.setWantsSending(id)
         progress[id] = 0
         failed[id] = nil
         show()
@@ -103,9 +112,17 @@ import Security
             progress[id] = nil
             show()
         }
-        do { try await send(draft) } catch {
+        do { try await send(draft, triedBefore: triedBefore) } catch {
             failed[id] = (error as? GitHubError)?.sentence ?? (error is URLError ? "No connection." : "Moth couldn’t make the video.")
             throw error
+        }
+    }
+
+    /// Goes on with what he sent before the phone was put away or the connection was gone.
+    func retry() {
+        guard token != nil else { return }
+        for draft in drafts.all() where drafts.wantsSending(draft.bug.localID) && progress[draft.bug.localID] == nil {
+            Task { try? await send(draft, video: drafts.video(draft.bug.localID)) }
         }
     }
 
@@ -117,7 +134,7 @@ import Security
         return try await github.picture(of: fix, to: place)
     }
 
-    private func send(_ draft: Recording) async throws {
+    private func send(_ draft: Recording, triedBefore: Bool) async throws {
         let id = draft.bug.localID
         // He sends it and puts the phone away.
         let background = BackgroundTime()
@@ -127,7 +144,7 @@ import Security
             Task { @MainActor in if self?.progress[id] != nil { self?.progress[id] = done * 0.6 } }
         }
         progress[id] = 0.6
-        let number = try await github.send(draft, video: film) { number in
+        let number = try await github.send(draft, video: film, mayExist: triedBefore) { number in
             var copy = saved
             copy.bug.id = number
             try? drafts.save(copy)

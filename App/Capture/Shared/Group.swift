@@ -14,7 +14,11 @@ enum MothGroup {
 struct SessionFolder: Sendable, Hashable {
     let url: URL
 
-    var screen: URL { url.appending(path: "screen.mp4") }
+    /// A QuickTime film: only that kind can be read up to its last seconds when the writer was killed.
+    var screen: URL { url.appending(path: "screen.mov") }
+    /// Touched every second by the extension while it films. A screen that stands still sends no frames, so the film's
+    /// own date says nothing.
+    var pulse: URL { url.appending(path: "pulse") }
     var broadcastVoice: URL { url.appending(path: "broadcast.m4a") }
     /// Written by whoever films the screen.
     var notes: URL { url.appending(path: "screen.json") }
@@ -54,6 +58,12 @@ struct SessionFolder: Sendable, Hashable {
               abs(current.at.timeIntervalSinceNow) < age else { return nil }
         let folder = root(in: container).appending(path: current.folder, directoryHint: .isDirectory)
         return FileManager.default.fileExists(atPath: folder.path()) ? SessionFolder(url: folder) : nil
+    }
+
+    /// Whether the extension is filming into this folder right now.
+    func isFilming(within age: TimeInterval = 4) -> Bool {
+        guard let date = (try? FileManager.default.attributesOfItem(atPath: pulse.path())[.modificationDate]) as? Date else { return false }
+        return date.timeIntervalSinceNow > -age
     }
 
     func remove() { try? FileManager.default.removeItem(at: url) }

@@ -244,7 +244,13 @@ final class Painter {
         for hide in hides { image = Self.hide(hide, in: image) }
         // A frame placed exactly on a line's moment has to show it.
         if let layer = layers.last(where: { $0.from <= time + 0.001 }) { image = layer.image.composited(over: image) }
-        context.render(image.cropped(to: frame), to: target, bounds: frame, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        let destination = CIRenderDestination(pixelBuffer: target)
+        destination.colorSpace = CGColorSpace(name: CGColorSpace.sRGB)
+        // Waits and says whether it worked. In the background iOS takes the graphics chip away, and a blank frame in a
+        // sent video would be worse than trying again later.
+        do {
+            _ = try context.startTask(toRender: image.cropped(to: frame), from: frame, to: destination, at: .zero).waitUntilCompleted()
+        } catch { return nil }
         return target
     }
 

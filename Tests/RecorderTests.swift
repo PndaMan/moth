@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import MothCore
 import MothWire
@@ -31,6 +32,28 @@ import Testing
         #expect(drafts.all().map(\.bug.localID) == [recording.bug.localID])
         drafts.remove(recording.bug.localID)
         #expect(drafts.all().isEmpty)
+    }
+
+    /// The film is gone, but he talked: that still becomes a bug, as long as he talked.
+    @Test func keepsHisVoiceWithoutAFilm() async throws {
+        let folder = try Film.folder(), drafts = Drafts(root: Film.file("drafts"))
+        let start = Film.now - 6
+        ScreenNotes(start: start).write(folder)
+        try Data("not a film".utf8).write(to: folder.screen)
+        try Film.voice(in: folder, start: start - 1, seconds: 5)
+        let (recording, video) = try await MothRecorder.make(folder: folder, told: [], again: nil, at: .now, info: Info(), drafts: drafts)
+        // A tone has no words, so what came before the film is kept by its sound.
+        #expect(abs(recording.bug.duration - 5) < 0.2, "\(recording.bug.duration)")
+        #expect(await Composer.isReadable(video))
+        #expect(await Loudness.bars(in: video, count: 5)[0] > 0.5)
+    }
+
+    @Test func findsWhereHeStartsToTalk() async throws {
+        let quiet = try AVAudioFile.moth(Film.file("quiet.caf"), [Film.tone(seconds: 1, volume: 0.002)])
+        #expect(await Loudness.firstSound(in: quiet) == nil)
+        let late = try AVAudioFile.moth(Film.file("late.caf"), [Film.tone(seconds: 1, volume: 0.002), Film.tone(seconds: 1)])
+        let found = await Loudness.firstSound(in: late)
+        #expect(abs((found ?? 0) - 1) < 0.1)
     }
 
     @Test func recordingAgainKeepsTheBug() async throws {
@@ -79,4 +102,13 @@ import Testing
     init(folder: SessionFolder) {}
     func present() async {}
     func stop() async {}
+}
+
+extension AVAudioFile {
+    /// Writes buffers one after another and closes the file.
+    static func moth(_ url: URL, _ buffers: [AVAudioPCMBuffer]) throws -> URL {
+        let file = try AVAudioFile(forWriting: url, settings: buffers[0].format.settings)
+        for buffer in buffers { try file.write(from: buffer) }
+        return url
+    }
 }

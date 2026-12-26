@@ -10,6 +10,8 @@ struct MothActivity: ActivityAttributes, Sendable {
         var since: Date
         /// The last moments of his voice, 0...1, oldest first.
         var wave: [Float]
+        /// A call or another app has the microphone. Opening Moth gets it back.
+        var deaf = false
     }
 
     static let bars = 12

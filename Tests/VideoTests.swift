@@ -26,6 +26,32 @@ import Testing
         #expect(abs(notes.start - Film.now) < 5)
     }
 
+    /// iOS killed the extension: nobody closed the film.
+    @Test func aFilmCutOffIsStillAFilm() async throws {
+        let folder = try Film.folder()
+        let writer = ScreenWriter(folder: folder)
+        let start = Film.now - 6
+        for step in 0..<60 {
+            try writer.add(picture: Film.picture(gray: step < 20 ? 40 : 200, at: start + Double(step) / 10))
+            try await Task.sleep(for: .milliseconds(12))
+        }
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(folder.isFilming())
+        #expect(ScreenNotes.read(folder)?.finished == false)
+        // A copy is what a killed writer leaves; the writer itself still holds the original.
+        let copy = try Film.folder()
+        for name in ["screen.mov", "screen.json"] {
+            try FileManager.default.copyItem(at: folder.url.appending(path: name), to: copy.url.appending(path: name))
+        }
+        #expect(await Composer.isReadable(copy.screen))
+        #expect(await BroadcastEngine.rescue(copy))
+        #expect((ScreenNotes.read(copy)?.duration ?? 0) > 2)
+        #expect(try await Film.color(copy.screen, x: 0.5, y: 0.5, at: 0.5).r < 90)
+        await writer.finish()
+        try await Task.sleep(for: .seconds(4.5))
+        #expect(!folder.isFilming())
+    }
+
     @Test func emptyFilmSaysSo() async throws {
         let folder = try Film.folder()
         let writer = ScreenWriter(folder: folder)

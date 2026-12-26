@@ -18,10 +18,13 @@ final class ScreenWriter: @unchecked Sendable {
     private var shift = CMTime.zero
     private var firstFrame, lastFrame: CMTime?
     private var closed = false
+    private var pulse: DispatchSourceTimer?
 
     init(folder: SessionFolder) {
         self.folder = folder
     }
+
+    deinit { pulse?.cancel() }
 
     private static var now: CMTime { CMClockGetTime(CMClockGetHostTimeClock()) }
 
@@ -107,6 +110,7 @@ final class ScreenWriter: @unchecked Sendable {
         }
         guard let writers else { return }
         for writer in writers { await writer.finishWriting() }
+        lock.withLock { pulse?.cancel() }
         lock.withLock {
             notes.finished = true
             notes.problem = problem ?? film.flatMap { $0.status == .failed ? "The recording stopped early." : nil }
@@ -119,7 +123,7 @@ final class ScreenWriter: @unchecked Sendable {
 
     private func open(width: Int, height: Int, orientation: CGImagePropertyOrientation, at time: CMTime) throws {
         try? FileManager.default.removeItem(at: folder.screen)
-        let film = try AVAssetWriter(outputURL: folder.screen, fileType: .mp4)
+        let film = try AVAssetWriter(outputURL: folder.screen, fileType: .mov)
         film.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
         let picture = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
@@ -146,6 +150,12 @@ final class ScreenWriter: @unchecked Sendable {
         (self.film, self.picture, self.sound) = (film, picture, sound)
         notes.start = time.seconds
         notes.write(folder)
+        let place = folder.pulse
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now(), repeating: 1)
+        timer.setEventHandler { try? Data([1]).write(to: place) }
+        timer.resume()
+        pulse = timer
     }
 
     private static func audio(channels: Int, rate: Double, bits: Int) -> [String: Any] {

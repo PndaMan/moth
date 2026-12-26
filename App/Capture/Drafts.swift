@@ -41,6 +41,11 @@ struct Drafts: Sendable {
         return names.compactMap(UUID.init).compactMap(load).sorted { $0.bug.recordedAt > $1.bug.recordedAt }
     }
 
+    /// He pressed Send, and it hasn't got through yet.
+    private func mark(_ id: UUID) -> URL { folder(id).appending(path: "send") }
+    func wantsSending(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: mark(id).path()) }
+    func setWantsSending(_ id: UUID) { try? Data().write(to: mark(id)) }
+
     func remove(_ id: UUID) { try? FileManager.default.removeItem(at: folder(id)) }
 }
 
