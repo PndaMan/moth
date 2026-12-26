@@ -21,7 +21,7 @@ public enum Sanitizer {
         text = Patterns.authLine.replace(in: text, with: "$1$2 \(hidden)")
         text = Patterns.scheme.replace(in: text) { scheme(in: $0) }
         text = Patterns.url.replace(in: text) { address(in: $0) }
-        text = Patterns.tag.replace(in: text) { tag(in: $0) }
+        text = Patterns.tag.replaceGroups(in: text) { tag($0) }
         text = keyValues(in: text, Patterns.keyQuoted)
         text = keyValues(in: text, Patterns.keyPlain)
         text = Patterns.email.replace(in: text, with: hidden)
@@ -68,19 +68,20 @@ public enum Sanitizer {
     /// `error: password=…`, so that is searched again.
     private static func keyValues(in text: String, _ pattern: Patterns.Pattern, depth: Int = 0) -> String {
         guard depth < 12 else { return hidden }
-        return pattern.replace(in: text) { match in
-            guard let parts = pattern.groups(of: match), parts.count >= 3 else { return hidden }
-            let label = parts[1] + parts[2]
+        return pattern.replaceGroups(in: text) { parts in
+            guard parts.count >= 3 else { return hidden }
+            let match = parts[0], label = parts[1] + parts[2]
             guard match.hasPrefix(label) else { return hidden }
             let value = String(match.dropFirst(label.count))
+            if value == "\"\(hidden)\"" { return match }
             if isSecret(key: parts[1], value: value) { return label + hidden }
             return label + keyValues(in: value, pattern, depth: depth + 1)
         }
     }
 
     /// `<password>…`, and whatever a form had filled in.
-    private static func tag(in match: String) -> String {
-        guard let parts = Patterns.tag.groups(of: match), parts.count == 4 else { return hidden }
+    private static func tag(_ parts: [String]) -> String {
+        guard parts.count == 4 else { return hidden }
         let attributes = Patterns.filled.replace(in: parts[2], with: "$1\(hidden)")
         let inside = isSecret(key: parts[1]) && !parts[3].allSatisfy(\.isWhitespace) ? hidden : parts[3]
         return "<\(parts[1])\(attributes)>\(inside)"
@@ -382,12 +383,18 @@ enum Patterns {
         }
 
         func replace(in text: String, _ change: (String) -> String) -> String {
+            replaceGroups(in: text) { change($0[0]) }
+        }
+
+        /// Gives the whole match first, then its groups. Matching the piece again by itself could come out differently.
+        func replaceGroups(in text: String, _ change: ([String]) -> String) -> String {
             let matches = expression.matches(in: text, range: NSRange(text.startIndex..., in: text))
             guard !matches.isEmpty else { return text }
             var result = "", from = text.startIndex
             for match in matches {
                 guard let range = Range(match.range, in: text) else { continue }
-                result += text[from..<range.lowerBound] + change(String(text[range]))
+                let groups = (0..<match.numberOfRanges).map { Range(match.range(at: $0), in: text).map { String(text[$0]) } ?? "" }
+                result += text[from..<range.lowerBound] + change(groups)
                 from = range.upperBound
             }
             return result + text[from...]
@@ -395,11 +402,6 @@ enum Patterns {
 
         func matches(_ text: String) -> Bool {
             expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
-        }
-
-        func groups(of text: String) -> [String]? {
-            guard let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
-            return (0..<match.numberOfRanges).map { Range(match.range(at: $0), in: text).map { String(text[$0]) } ?? "" }
         }
     }
 
@@ -415,7 +417,7 @@ enum Patterns {
     /// The closing quote has as many backslashes as the opening one. With none, the rest of the text goes.
     static let keyQuoted = Pattern("(?<![A-Z0-9_.\\-])([A-Z0-9_.\\-]{2,}+)(\\\\*[\"']?\\)?\\s*(?:[:=]|=>)\\s*)(?:(\\\\*)\"[\\s\\S]*?(?:(?<!\\\\)\\3\"|\\z)|(\\\\*)'[\\s\\S]*?(?:(?<!\\\\)\\4'|\\z))")
     /// key=value, "key": value, and "password is value" unless that only says it was wrong.
-    static let keyPlain = Pattern("(?<![A-Z0-9_.\\-])([A-Z0-9_.\\-]{2,}+)(\\\\*[\"']?\\)?\\s*(?:[:=]|=>)\\s*|\\s+is\\s+(?!(?:missing|wrong|incorrect|invalid|required|expired|empty|nil|null)\\s*(?:[.,;!\\r\\n]|\\z)))(?!hidden\\b)[^\\s\"',;&}\\]\\\\)][^\\r\\n,;&\"'}\\])]*")
+    static let keyPlain = Pattern("(?<![A-Z0-9_.\\-])([A-Z0-9_.\\-]{2,}+)(\\\\*[\"']?\\)?\\s*(?:[:=]|=>)\\s*|\\s+is\\s+(?!(?:missing|wrong|incorrect|invalid|required|expired|empty|nil|null)\\s*(?:[.,;!\"'\\r\\n]|\\z)))(?!hidden\\b)[^\\s\"',;&}\\]\\\\)][^\\r\\n,;&\"'}\\])]*")
     static let email = Pattern("(?<![A-Z0-9._%+'\\-])[A-Z0-9._%+'\\-]++\\s?(?:@|\\(at\\)|\\[at\\])\\s?[A-Z0-9\\-]{1,63}(?:\\.[A-Z0-9\\-]{1,63})+")
     /// Tokens that say what they are.
     static let prefixed = Pattern("\\b(?:gh[pousr]_[A-Z0-9]{8,}|github_pat_[A-Z0-9_]{8,}|sk-[A-Z0-9_\\-]{8,}|[spr]k_(?:live|test)_[A-Z0-9]{6,}|xox[a-z]-[A-Z0-9\\-]{6,}|A[KS]IA[A-Z0-9]{12,}|AIza[A-Z0-9_\\-]{16,}|ya29\\.[A-Z0-9_\\-]{8,}|eyJ[A-Z0-9_\\-]{6,}(?:\\.[A-Z0-9_\\-]*){0,4}|glpat-[A-Z0-9_\\-]{8,}|sbp_[A-Z0-9]{8,}|sntr[a-z]+_[A-Z0-9_=\\-]{8,})")

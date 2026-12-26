@@ -150,6 +150,8 @@ targets:
     platform: iOS
     sources:
       - path: Tests
+      # MothKit's whole way once more, inside an iPhone app: iOS has its own private classes behind URLSession.
+      - path: Packages/MothKit/Tests/MothKitTests/WatchTests.swift
     dependencies:
       - target: Moth
       - package: MothCore
