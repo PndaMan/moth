@@ -130,12 +130,14 @@ import MothCore
 }
 
 /// Writes one piece from the audio thread.
-private final class PieceWriter: @unchecked Sendable {
+final class PieceWriter: @unchecked Sendable {
     // Only the audio thread writes; `close` can come from the main thread, hence the lock.
     private let lock = NSLock()
     private let folder: URL
     private let onLevel: @Sendable (Float) -> Void
     private var file: AVAudioFile?
+    /// The host time at which the next buffer should begin.
+    private var expected: TimeInterval = 0
     private var closed = false
 
     init(folder: URL, onLevel: @escaping @Sendable (Float) -> Void) {
@@ -155,11 +157,14 @@ private final class PieceWriter: @unchecked Sendable {
         }
     }
 
-    private func write(_ buffer: AVAudioPCMBuffer, _ time: AVAudioTime) {
+    func write(_ buffer: AVAudioPCMBuffer, _ time: AVAudioTime) {
         lock.withLock {
             guard !closed, buffer.frameLength > 0 else { return }
+            let start = time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime) : ProcessInfo.processInfo.systemUptime
+            // iOS can swallow sound without a word. A new piece puts what follows back in its place.
+            if file != nil, abs(start - expected) > 0.12 { file = nil }
+            expected = start + Double(buffer.frameLength) / buffer.format.sampleRate
             if file == nil {
-                let start = time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime) : ProcessInfo.processInfo.systemUptime
                 let url = folder.appending(path: "voice-\(String(format: "%.4f", start)).caf")
                 // Uncompressed: what's on disk can be read even if the app dies in the middle.
                 file = try? AVAudioFile(forWriting: url, settings: [
