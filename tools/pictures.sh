@@ -13,9 +13,9 @@ xcrun simctl spawn "$id" defaults write -g AppleLocale en_ZA
 xcrun simctl install "$id" "$app"
 
 shoot() { # screen, file
-  xcrun simctl launch --terminate-running-process "$id" "$bundle" -demo -screen "$1" >/dev/null
-  # A busy machine can take a while to draw the first frame. An all-black picture is a small file: look again.
-  for wait in 3 3 5; do
+  # A busy machine can take a while to draw the first frame. An all-black picture is a small file: open it again.
+  for wait in 5 8 12; do
+    xcrun simctl launch --terminate-running-process "$id" "$bundle" -demo -screen "$1" >/dev/null
     sleep "$wait"
     xcrun simctl io "$id" screenshot --type=png "$out/$2.png" >/dev/null 2>&1
     [ "$(stat -f %z "$out/$2.png")" -gt 120000 ] && break
