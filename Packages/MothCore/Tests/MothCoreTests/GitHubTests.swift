@@ -143,6 +143,20 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
         #expect(await fake.file("video.mp4", tag: "bug-42") == Data("two".utf8))
     }
 
+    /// GitHub made the issue, but its answer got lost on the way.
+    @Test func findsTheIssueItMissed() async throws {
+        await fake.fail("POST /releases", 500)
+        await #expect(throws: GitHubError.server(500)) { try await github.send(draft, video: video()) }
+        await fake.fail("POST /releases", nil)
+        let seen = Seen()
+        #expect(try await github.send(draft, video: video(), mayExist: true, created: { await seen.add($0) }) == 42)
+        #expect(await seen.numbers == [42])
+        #expect(await fake.count() == 1)
+        var other = draft
+        other.bug.localID = UUID()
+        #expect(try await github.send(other, video: video(), mayExist: true) != 42)
+    }
+
     @Test func stillBroken() async throws {
         let first = try await github.send(draft, video: video())
         await fake.label(first, ["app:delune", "fixed"])

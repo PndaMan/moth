@@ -132,14 +132,20 @@ public struct GitHub: Sendable {
     ///
     /// The issue comes first because its number names the release, but it only gets the label `sent` once the video
     /// is up, so no agent starts on half a bug. If something breaks on the way, call it again with the number
-    /// `created` reported: it goes on with the same issue instead of making a second one.
+    /// `created` reported: it goes on with the same issue instead of making a second one. GitHub can also have made the
+    /// issue without its answer getting here; `mayExist` looks for that one first.
     public func send(
-        _ recording: Recording, video: URL, created: @Sendable (Int) async -> Void = { _ in }
+        _ recording: Recording, video: URL, mayExist: Bool = false, created: @Sendable (Int) async -> Void = { _ in }
     ) async throws -> Int {
         var recording = Sanitizer.recording(recording.edit.isEmpty ? recording : recording.burned())
         recording.bug.state = .sent
         let app = IssueText.label(for: recording.bug.app)
         var number = recording.bug.id
+        if number == 0, mayExist {
+            let recent = try decode([Issue].self, await call("GET", "/issues?state=all&sort=created&direction=desc&per_page=50&page=1"))
+            number = recent.first { IssueText.facts(in: $0.body ?? "")?.localID == recording.bug.localID }?.number ?? 0
+            if number > 0 { await created(number) }
+        }
         if number == 0 {
             let issue = try decode(Issue.self, await call("POST", "/issues", [
                 "title": IssueText.title(recording.bug), "body": IssueText.body(recording, release: nil), "labels": [app],

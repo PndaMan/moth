@@ -1,0 +1,226 @@
+import Foundation
+import MothCore
+import Observation
+import Security
+import UIKit
+
+/// His bugs, on GitHub and on this phone.
+@MainActor @Observable final class GitHubStore: BugStore {
+    static let shared = GitHubStore()
+
+    private(set) var bugs: [Bug] = []
+    /// One plain sentence when the last refresh didn't work.
+    private(set) var problem: String?
+    /// 0...1 for a bug on its way, by `localID`.
+    private(set) var progress: [UUID: Double] = [:]
+
+    /// Why a bug didn't get through, by `localID`. It's still here and can be sent again.
+    private(set) var failed: [UUID: String] = [:]
+
+    var isConnected: Bool { token != nil }
+    private var token: String?
+
+    @ObservationIgnored private let drafts: Drafts
+    @ObservationIgnored private let films: Films
+    @ObservationIgnored private let transport: any Transport
+    @ObservationIgnored private var remote: [Bug] = []
+    @ObservationIgnored private let list: URL
+    /// Films are kept this long; GitHub keeps them for good.
+    @ObservationIgnored var keepDays = 30
+
+    init(drafts: Drafts = Drafts(), films: Films = Films(), transport: any Transport = URLSessionTransport(), token: String? = TokenVault.read()) {
+        self.drafts = drafts
+        self.films = films
+        self.transport = transport
+        self.token = token
+        list = drafts.root.appending(path: "list.json")
+        Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).map({ _ in () }) {
+                self?.retry()
+            }
+        }
+        // The list from last time, so the app never opens empty.
+        if let data = try? Data(contentsOf: list), let saved = try? MothJSON.decode([Bug].self, from: data) { remote = saved }
+        show()
+    }
+
+    private var github: GitHub {
+        let token = token
+        return GitHub(transport: transport) { token }
+    }
+
+    /// Checks the token against the bug repository before keeping it.
+    func connect(token: String) async throws {
+        let clean = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await GitHub(transport: transport) { clean }.check()
+        try TokenVault.save(clean)
+        self.token = clean
+        await refresh()
+    }
+
+    func disconnect() {
+        TokenVault.remove()
+        token = nil
+    }
+
+    func refresh() async {
+        films.clean(olderThan: keepDays)
+        defer { show() }
+        guard token != nil else { return }
+        defer { retry() }
+        do {
+            remote = try await github.bugs()
+            problem = nil
+            try? MothJSON.encode(remote, pretty: false).write(to: list, options: .atomic)
+        } catch let error as GitHubError {
+            problem = error.sentence
+        } catch is CancellationError {
+        } catch {
+            problem = "No connection."
+        }
+    }
+
+    func recording(for bug: Bug) async throws -> (Recording, URL) {
+        if let draft = drafts.load(bug.localID), bug.state == .draft || bug.state == .sending { return (draft, drafts.video(bug.localID)) }
+        if let saved = films.load(bug.id) { return (saved, films.video(bug.id)) }
+        let recording = try await github.recording(for: bug.id, video: films.video(bug.id))
+        films.save(recording, number: bug.id)
+        return (recording, films.video(bug.id))
+    }
+
+    /// Burns the edit in and sends it. If it fails, it stays as a draft with its edit, and sending again goes on where
+    /// it stopped.
+    func send(_ recording: Recording, video: URL) async throws {
+        let id = recording.bug.localID
+        guard progress[id] == nil else { return }
+        guard token != nil else { throw GitHubError.signedOut }
+        var draft = recording
+        draft.bug.id = max(draft.bug.id, drafts.load(id)?.bug.id ?? 0)
+        draft.bug.state = .draft
+        if video.standardizedFileURL != drafts.video(id).standardizedFileURL {
+            try drafts.make(id)
+            try? FileManager.default.removeItem(at: drafts.video(id))
+            try FileManager.default.copyItem(at: video, to: drafts.video(id))
+        }
+        try drafts.save(draft)
+        let triedBefore = drafts.wantsSending(id)
+        drafts.setWantsSending(id)
+        progress[id] = 0
+        failed[id] = nil
+        show()
+        defer {
+            progress[id] = nil
+            show()
+        }
+        do { try await send(draft, triedBefore: triedBefore) } catch {
+            failed[id] = (error as? GitHubError)?.sentence ?? (error is URLError ? "No connection." : "Moth couldn’t make the video.")
+            throw error
+        }
+    }
+
+    /// Goes on with what he sent before the phone was put away or the connection was gone.
+    func retry() {
+        guard token != nil else { return }
+        for draft in drafts.all() where drafts.wantsSending(draft.bug.localID) && progress[draft.bug.localID] == nil {
+            Task { try? await send(draft, video: drafts.video(draft.bug.localID)) }
+        }
+    }
+
+    /// The picture of the fixed screen, fetched once.
+    func after(for bug: Bug) async throws -> URL? {
+        guard let fix = bug.fix, fix.after != nil else { return nil }
+        let place = films.picture(bug.id)
+        if FileManager.default.fileExists(atPath: place.path()) { return place }
+        return try await github.picture(of: fix, to: place)
+    }
+
+    private func send(_ draft: Recording, triedBefore: Bool) async throws {
+        let id = draft.bug.localID
+        // He sends it and puts the phone away.
+        let background = BackgroundTime()
+        defer { background.end() }
+        let film = drafts.export(id), drafts = drafts, saved = draft
+        try await Exporter.export(drafts.video(id), edit: draft.edit, to: film) { [weak self] done in
+            Task { @MainActor in if self?.progress[id] != nil { self?.progress[id] = done * 0.6 } }
+        }
+        progress[id] = 0.6
+        let number = try await github.send(draft, video: film, mayExist: triedBefore) { number in
+            var copy = saved
+            copy.bug.id = number
+            try? drafts.save(copy)
+        }
+        progress[id] = 1
+
+        var sent = Sanitizer.recording(draft.burned())
+        sent.bug.id = number
+        sent.bug.state = .sent
+        try? FileManager.default.removeItem(at: films.video(number))
+        if (try? FileManager.default.moveItem(at: film, to: films.video(number))) != nil { films.save(sent, number: number) }
+        drafts.remove(id)
+        remote.removeAll { $0.id == number }
+        remote.insert(sent.bug, at: 0)
+        if let again = sent.bug.again, let index = remote.firstIndex(where: { $0.id == again }) {
+            remote[index].state = .sent
+            remote[index].fix = nil
+        }
+    }
+
+    func works(_ bug: Bug) async throws {
+        try await github.close(bug.id)
+        if let index = remote.firstIndex(where: { $0.id == bug.id }) { remote[index].state = .done }
+        // The recordings before this one are the same bug.
+        var older = bug.again
+        while let number = older, let index = remote.firstIndex(where: { $0.id == number }), remote[index].state != .done {
+            try await github.close(number)
+            remote[index].state = .done
+            older = remote[index].again
+        }
+        show()
+    }
+
+    /// Throws away a recording that was never sent.
+    func remove(_ bug: Bug) {
+        guard bug.state == .draft else { return }
+        drafts.remove(bug.localID)
+        failed[bug.localID] = nil
+        show()
+    }
+
+    private func show() {
+        let waiting = drafts.all().map { recording -> Bug in
+            var bug = recording.bug
+            bug.state = progress[bug.localID] == nil ? .draft : .sending
+            return bug
+        }
+        let local = Set(waiting.map(\.localID))
+        // An issue whose upload broke off is still a draft here, not a second card.
+        // And a bug he recorded again shows once, as the newest recording.
+        let recordedAgain = Set((waiting + remote).compactMap(\.again))
+        bugs = waiting + remote.filter { !local.contains($0.localID) && !recordedAgain.contains($0.id) }
+    }
+}
+
+/// The GitHub token, in the Keychain of Moth alone and never in a backup.
+enum TokenVault {
+    private static var query: [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: "com.pndaman.moth.github", kSecAttrAccount: "token"]
+    }
+
+    static func read() -> String? {
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query.merging([kSecReturnData: true]) { $1 } as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func save(_ token: String) throws {
+        remove()
+        // No group is named, so it goes to the first one Moth is entitled to: its own, not the one shared with his other apps.
+        let status = SecItemAdd(query.merging([
+            kSecValueData: Data(token.utf8), kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]) { $1 } as CFDictionary, nil)
+        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+    }
+
+    static func remove() { SecItemDelete(query as CFDictionary) }
+}

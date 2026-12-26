@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 import MothCore
 import Network
@@ -26,11 +27,7 @@ public enum LinkPlace {
     public static let port: UInt16 = 47_119
 
     /// The clock video frames carry, the same in every app.
-    public static var hostTime: TimeInterval {
-        var base = mach_timebase_info_data_t()
-        mach_timebase_info(&base)
-        return Double(mach_absolute_time()) * Double(base.numer) / Double(base.denom) / 1e9
-    }
+    public static var hostTime: TimeInterval { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
 }
 
 /// One conversation: frames of a four-byte length and that many bytes.

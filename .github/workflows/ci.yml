@@ -65,7 +65,9 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild test-without-building -project Moth.xcodeproj -scheme Moth -destination "id=$DEVICE" \
-            -parallel-testing-enabled NO -derivedDataPath .dd -resultBundlePath result.xcresult 2>&1 | tee test.log \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 90 -maximum-test-execution-time-allowance 120 \
+            -derivedDataPath .dd -resultBundlePath result.xcresult 2>&1 | tee test.log \
             | { grep -E '^(✘|↳)|error:|\*\*|Test run with' || true; }
       - name: What failed
         if: failure()

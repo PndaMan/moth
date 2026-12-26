@@ -97,6 +97,7 @@ targets:
     platform: iOS
     sources:
       - path: Broadcast
+      - path: App/Capture/Shared
     settings:
       base:
         PRODUCT_NAME: MothBroadcast
@@ -125,6 +126,7 @@ targets:
     platform: iOS
     sources:
       - path: Controls
+      - path: App/Capture/Shared
     settings:
       base:
         PRODUCT_NAME: MothControls
