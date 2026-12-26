@@ -87,6 +87,8 @@ final class Hub: @unchecked Sendable {
 
     private var settings: Settings?
     private var on = false
+    /// The log is read a little behind, so its last lines come in after the recording ended.
+    private var isClosing = false
     private var waiting: [Event] = []
     private var work: Task<Void, Never>?
 
@@ -97,10 +99,10 @@ final class Hub: @unchecked Sendable {
     func set(_ settings: Settings) { lock.withLock { self.settings = settings } }
 
     /// Cleans an event here, before anything of it is kept.
-    func add(_ event: Event) {
+    func add(_ event: Event, late: Bool = false) {
         let clean = Sanitizer.event(event)
         lock.withLock {
-            guard on else { return }
+            guard on || late && isClosing else { return }
             if waiting.count >= Self.most { waiting.removeFirst(Self.most / 10) }
             waiting.append(clean)
         }
@@ -110,6 +112,7 @@ final class Hub: @unchecked Sendable {
         lock.withLock {
             guard on != wanted, let settings else { return }
             on = wanted
+            isClosing = !wanted
             if wanted {
                 waiting = []
                 work?.cancel()
@@ -128,7 +131,17 @@ final class Hub: @unchecked Sendable {
 
     private func run(_ settings: Settings) async {
         let queue = DispatchQueue(label: "com.pndaman.moth.kit", qos: .utility)
-        let logs = LogWatch(skipping: settings.skipping)
+        // Reading the system log can take seconds, and nothing else may wait for it.
+        let logs = Task.detached(priority: .utility) { [weak self] in
+            let watch = LogWatch(skipping: settings.skipping)
+            while let self, !Task.isCancelled {
+                let last = !self.isOn
+                watch.collect { self.add($0, late: true) }
+                if last { return }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        defer { logs.cancel() }
         while isOn, !Task.isCancelled {
             let connection = LinkConnection(port: settings.port)
             do {
@@ -136,22 +149,27 @@ final class Hub: @unchecked Sendable {
                 // Proves it's Moth before a word about this app is said.
                 let sender = try await connection.greet(key: settings.key)
                 try await sender.send(.about(settings.app))
-                while !Task.isCancelled {
-                    let last = !isOn
-                    logs.collect { self.add($0) }
-                    // The frame has to stay well under the link's limit, whatever is in the events.
-                    for batch in Self.batches(take()) { try await sender.send(.events(batch)) }
-                    if last { break }
-                    try await Task.sleep(for: .milliseconds(400))
+                while isOn, !Task.isCancelled {
+                    try await flush(to: sender)
+                    try await Task.sleep(for: .milliseconds(300))
                 }
+                try await flush(to: sender)
+                await logs.value
+                try await flush(to: sender)
                 await sender.close()
             } catch {
+                print("PROBE link \(error)")
                 connection.close()
                 // The app may have been recorded by something else, like Apple's own recorder. Knock again now and then.
                 try? await Task.sleep(for: .seconds(2))
             }
         }
-        _ = take()
+        lock.withLock { if !on { (isClosing, waiting) = (false, []) } }
+    }
+
+    /// The frame has to stay well under the link's limit, whatever is in the events.
+    private func flush(to sender: LinkSender) async throws {
+        for batch in Self.batches(take()) { print("PROBE sends \(batch.map(\.title))"); try await sender.send(.events(batch)) }
     }
 
     static func batches(_ events: [Event], most: Int = 300_000) -> [[Event]] {
@@ -175,11 +193,13 @@ final class LogWatch {
     private let skipping: Set<String>
     private var last = Date.now.addingTimeInterval(-0.5)
     private var seen: Set<Int> = []
+    /// Apple's frameworks log hundreds of lines a second in every app. Left in, one read can take ten seconds.
+    private let ours = NSPredicate(format: "NOT (subsystem BEGINSWITH 'com.apple.')")
 
     init(skipping: Set<String> = []) { self.skipping = skipping }
 
     func collect(_ found: (Event) -> Void) {
-        guard let store, let entries = try? store.getEntries(at: store.position(date: last)) else { return }
+        guard let store, let entries = try? store.getEntries(at: store.position(date: last), matching: ours) else { return }
         let now = Date.now, host = LinkPlace.hostTime
         var newest = last, atNewest: Set<Int> = []
         for case let entry as OSLogEntryLog in entries where entry.date >= last {
@@ -191,7 +211,6 @@ final class LogWatch {
             if seen.contains(mark) { atNewest.insert(mark); continue }
             if entry.date > newest { (newest, atNewest) = (entry.date, []) }
             if entry.date == newest { atNewest.insert(mark) }
-            // Apple's frameworks log hundreds of lines a second in every app.
             guard !skipping.contains(entry.category), !entry.subsystem.hasPrefix("com.apple."), !entry.subsystem.isEmpty || entry.sender == ProcessInfo.processInfo.processName else { continue }
             let level: MothKit.Level = switch entry.level {
             case .debug: .debug

@@ -48,6 +48,9 @@ public actor LinkListener {
         }
     }
 
+    /// What came in so far.
+    public var heard: [Event] { events.map(\.event) }
+
     /// Stops listening and hands over everything, in order.
     public func stop() async -> [(app: LinkApp, event: Event)] {
         listener?.cancel()

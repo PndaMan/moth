@@ -10,9 +10,4 @@ jobs:
         with: { persist-credentials: false }
       - run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n1)"
-          mkdir w; (cd w && python3 -m http.server 8123 >/dev/null 2>&1 &)
-          xcrun swiftc -swift-version 5 scratch/main.swift -o mac && echo "== mac" && ./mac
-          DEVICE=$(xcrun simctl list devices available | grep -m1 'iPhone 17 Pro (' | grep -oE '[0-9A-F-]{36}')
-          xcrun -sdk iphonesimulator swiftc -swift-version 5 -target arm64-apple-ios26.0-simulator scratch/main.swift -o sim
-          xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" >/dev/null
-          echo "== sim"; xcrun simctl spawn "$DEVICE" "$PWD/sim"
+          swift test --package-path Packages/MothKit --filter callsArriveCleaned

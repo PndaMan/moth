@@ -31,6 +31,7 @@ enum NetworkWatch {
         guard let owner = owner(of: selector, from: type), let method = class_getInstanceMethod(owner, selector) else { return }
         let original = unsafeBitCast(method_getImplementation(method), to: Resume.self)
         let block: @convention(block) (AnyObject) -> Void = { object in
+            print("PROBE resume on \(Hub.shared.isOn)")
             if Hub.shared.isOn, let task = object as? URLSessionTask { follow(task) }
             original(object, selector)
         }
@@ -50,6 +51,7 @@ enum NetworkWatch {
         let start = LinkPlace.hostTime
         // `state` is documented as observable. It says completed after the last byte, whoever the delegate is.
         let watch = task.observe(\.state) { task, _ in
+            print("PROBE kvo \(task.state.rawValue)")
             guard task.state == .completed, state.end(task) else { return }
             let end = LinkPlace.hostTime
             nonisolated(unsafe) let task = task
@@ -57,9 +59,11 @@ enum NetworkWatch {
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25) { record(task, start: start, end: end) }
         }
         state.keep(watch, for: task)
+        print("PROBE follow \(task.originalRequest?.url?.path ?? "?")")
     }
 
     private static func record(_ task: URLSessionTask, start: TimeInterval, end: TimeInterval) {
+        print("PROBE record")
         guard let request = task.originalRequest, let url = request.url else { return }
         let response = task.response as? HTTPURLResponse
         let data = state.take(task, response)
