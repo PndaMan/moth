@@ -306,8 +306,9 @@ def key_moments(recording, length):
         taps = [e["at"] for e in recording["events"] if e["kind"] == "tap" and e["at"] <= quote[1]]
         if taps:
             found.append((2, taps[-1] - 0.1, "just before his last tap before that"))
-    for stroke in recording["edit"].get("strokes") or []:
-        found.append((1, stroke["from"] + 0.2, "he drew on the screen"))
+    # The lines themselves are part of the video by now.
+    for at in recording.get("drawnAt") or []:
+        found.append((1, at + 0.2, "he drew on the screen"))
     for event in recording["events"]:
         if failed(event):
             # A little later, when the app has had time to show what went wrong.
@@ -396,7 +397,6 @@ def make_report(folder, name, fixes=(), causes=()):
     recording = json.loads((folder / "recording.json").read_text())
     recording["words"] = sorted(recording.get("words") or [], key=lambda w: w["start"])
     recording["events"] = sorted(recording.get("events") or [], key=lambda e: e["at"])
-    recording["edit"] = recording.get("edit") or {}
     bug, info, video = recording["bug"], recording.get("info") or {}, folder / "video.mp4"
     length = video_length(video)
 
@@ -557,7 +557,8 @@ def make_demo(folder):
                    event(4.7, "log", "AlbumView.swift:88 server/db", level="error")],
         "info": {"app": "delune", "version": "0.1.0", "build": "50", "phone": "iPhone17,1", "os": "iOS 26.2",
                  "connection": "Wi-Fi", "battery": "64%"},
-        "edit": {"strokes": [{"points": [[0.5, 0.4], [0.9, 0.6]], "from": 7.0}], "hides": []},
+        "edit": {"strokes": [], "hides": []},
+        "drawnAt": [7.0],
     }
     (folder / "recording.json").write_text(json.dumps(recording, indent=1))
 
