@@ -45,8 +45,18 @@ enum Transcriber {
     }
 
     /// The closest language this phone can write down: his own, else any English.
+    ///
+    /// Apple has no South African English, and calls American the closest to it. British hears it better, so any English
+    /// from outside North America goes there first.
+    static func order(for own: Locale) -> [Locale] {
+        let region = own.region?.identifier ?? ""
+        let british = Locale(identifier: "en_GB"), american = Locale(identifier: "en_US")
+        guard own.language.languageCode?.identifier == "en" else { return [own, british, american] }
+        return ["US", "CA", "AU", "IN", "GB", "IE", "NZ"].contains(region) ? [own, british, american] : [british, own, american]
+    }
+
     private static func locale(_ supported: (Locale) async -> Locale?) async -> Locale? {
-        for wanted in [Locale.current, Locale(identifier: "en_ZA"), Locale(identifier: "en_GB"), Locale(identifier: "en_US")] {
+        for wanted in order(for: .current) {
             if let found = await supported(wanted) { return found }
         }
         return nil

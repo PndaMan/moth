@@ -128,6 +128,12 @@ import Testing
         #expect(bytes < 2_000_000)
     }
 
+    @Test func hearsHisEnglish() {
+        #expect(Transcriber.order(for: Locale(identifier: "en_ZA")).first?.identifier == "en_GB")
+        #expect(Transcriber.order(for: Locale(identifier: "en_US")).first?.identifier == "en_US")
+        #expect(Transcriber.order(for: Locale(identifier: "de_DE")).first?.identifier == "de_DE")
+    }
+
     @Test func wordsShareTheirTime() {
         let words = Transcriber.split("I tap it", from: 1, to: 2.5)
         #expect(words.map(\.text) == ["I", "tap", "it"])
