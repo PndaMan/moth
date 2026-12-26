@@ -4,13 +4,14 @@
     moth.py list                       new bugs, oldest first
     moth.py start 14                   take bug 14, so no other agent does
     moth.py pull 14                    download it and write a report to read
-    moth.py fixed 14 --summary "Album pages load again." --pr https://github.com/…/pull/9
+    moth.py cause 14 "The server lost the disc number of old albums."
+    moth.py fixed 14 --cause "…" --summary "Album pages load again." --pr https://github.com/…/pull/9 --after new.png
     moth.py demo                       make a pretend bug, to try the report
 
 Bugs live in a private repository: one issue each, with the video and recording.json on a release
 named bug-<issue number>. AGENTS.md says how to work with them.
 
-Needs Python 3.11 and ffmpeg. Reaches GitHub through `gh` when it's installed, or directly with a
+Needs Python 3.11, git and ffmpeg. Reaches GitHub through `gh` when it's installed, or directly with a
 token in MOTH_TOKEN (or GH_TOKEN).
 """
 
@@ -23,6 +24,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import unicodedata
 import urllib.error
 import urllib.request
@@ -31,6 +33,7 @@ from pathlib import Path
 
 REPO = os.environ.get("MOTH_REPO", "PndaMan/moth-bugs")
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+GIT = f"https://github.com/{REPO}"
 HOME = Path(os.environ.get("MOTH_HOME", Path.home() / ".cache" / "moth"))
 STATES = ("sent", "fixing", "fixed")  # labels; exactly one is on an open issue
 MOST_PICTURES = 12
@@ -150,8 +153,15 @@ def earlier_bug(issue):
     return again if isinstance(again, int) and 0 < again < issue["number"] else None
 
 
-def earlier_fixes(number):
-    """What agents said they fixed on this issue, oldest first."""
+def tell(number, **said):
+    """Write to Aidan's app: a comment with one block of JSON, which Moth shows on the bug's screen."""
+    note = {"cause": "", "summary": "", "pullRequest": None, "build": None, "after": None} | said
+    github(f"issues/{number}/comments", "POST",
+           {"body": f"```moth-fix\n{json.dumps(note, ensure_ascii=False)}\n```"})
+
+
+def told(number):
+    """What agents wrote on this issue with `tell`, oldest first."""
     fixes = []
     for comment in github(f"issues/{number}/comments?per_page=100"):
         for block in re.findall(r"```moth-fix\s*\n(.*?)\n```", comment["body"] or "", re.S):
@@ -160,6 +170,44 @@ def earlier_fixes(number):
             except ValueError:
                 continue
     return [fix for fix in fixes if isinstance(fix, dict)]
+
+
+def save_picture(number, file):
+    """Commit a screenshot to the bugs repository as after/<number>.png. Returns that path."""
+    path = f"after/{number}.png"
+    with tempfile.TemporaryDirectory() as folder:
+        picture = Path(folder, "after.png")
+        # Through ffmpeg whatever the format: it proves this is a picture, and drops details like its location.
+        ffmpeg("-i", Path(file).resolve(), "-frames:v", 1, "-map_metadata", -1, "-vf", "scale='min(1320,iw)':-2", picture)
+        for attempt in range(3):
+            clone = Path(folder, f"clone{attempt}")
+            # Only the newest commit, and none of the older pictures.
+            git("clone", "--depth", 1, "--filter=blob:none", "--sparse", GIT, clone)
+            (clone / "after").mkdir(exist_ok=True)
+            shutil.copy(picture, clone / path)
+            git("add", "--sparse", path, inside=clone)
+            git("commit", "--allow-empty", "-m", f"After picture for bug {number}", inside=clone)
+            try:
+                git("push", "origin", "HEAD", inside=clone)
+                return path
+            except Problem:
+                if attempt == 2:
+                    raise
+                # Another agent may have pushed in between. Start again from the newest commit.
+
+
+def git(*arguments, inside=None):
+    settings = ["user.name=moth.py", "user.email=moth@localhost", "commit.gpgsign=false"]
+    # Git asks a "credential helper" for a password. This one hands over what the rest of the tool uses.
+    if os.environ.get("MOTH_TOKEN"):
+        settings.append('credential.helper=!f() { echo username=token; echo "password=$MOTH_TOKEN"; }; f')
+    elif shutil.which("gh"):
+        settings.append("credential.helper=!gh auth git-credential")
+    command = ["git", *(part for one in settings for part in ("-c", one)), *map(str, arguments)]
+    done = subprocess.run(command, cwd=inside, capture_output=True, text=True,
+                          env=os.environ | {"GIT_TERMINAL_PROMPT": "0"})
+    if done.returncode:
+        raise Problem(f"git {arguments[0]} failed: {done.stderr.strip()[-300:]}")
 
 
 def bug_folder(number, base=None):
@@ -343,7 +391,7 @@ def video_length(video):
         raise Problem(f"{video} isn't a video ffmpeg can read.") from None
 
 
-def make_report(folder, name, fixes=()):
+def make_report(folder, name, fixes=(), causes=()):
     """Turn video.mp4 and recording.json in `folder` into pictures and report.md."""
     recording = json.loads((folder / "recording.json").read_text())
     recording["words"] = sorted(recording.get("words") or [], key=lambda w: w["start"])
@@ -380,6 +428,9 @@ def make_report(folder, name, fixes=()):
         parts += ["## Still broken after an earlier fix",
                   "He tried this and it did not help. Find out why before you change anything.",
                   fence([clean(json.dumps(fix, ensure_ascii=False), 600) for fix in fixes])]
+    if causes:
+        parts += ["## A cause someone found before you", "Check it before you build on it.",
+                  fence([clean(cause) for cause in causes])]
     parts += ["## Look at these", "\n".join(
                   [f"- `pictures/sheet.jpg`: the whole video, one picture every {step:.1f} s, left to right", *shots]),
               "## Everything he said", fence(said),
@@ -418,11 +469,12 @@ def command_list(_):
 
 def command_pull(options):
     again = earlier_bug(github(f"issues/{options.number}"))
-    fixes = earlier_fixes(again) if again else []
+    fixes = [note for note in told(again) if note.get("summary")] if again else []
+    causes = [note["cause"] for note in told(options.number) if note.get("cause")]
     folder = bug_folder(options.number, options.to)
     download(options.number, "recording.json", folder)
     download(options.number, "video.mp4", folder)
-    print(make_report(folder, options.number, fixes))
+    print(make_report(folder, options.number, fixes, causes))
 
 
 def command_start(options):
@@ -439,17 +491,33 @@ def command_start(options):
     print(f"Bug {options.number} is {'back on the list' if options.undo else 'yours'}.")
 
 
+def plain_sentence(name, text):
+    """Aidan reads this on his phone, so it has to be one short plain line."""
+    text = text.strip()
+    if "\n" in text or "`" in text or not 0 < len(text) <= 140:
+        raise Problem(f"The {name} is one plain sentence for Aidan's phone: one line, 140 characters at most.")
+    return text
+
+
+def command_cause(options):
+    cause = plain_sentence("cause", options.cause)
+    issue = github(f"issues/{options.number}")
+    if state_of(issue) != "fixing":
+        raise Problem(f"Bug {options.number} is {state_of(issue)}, not fixing. Take it with start first.")
+    tell(options.number, cause=cause)
+    print(f"Moth shows the cause of bug {options.number}.")
+
+
 def command_fixed(options):
-    summary = options.summary.strip()
-    if "\n" in summary or "`" in summary or not 0 < len(summary) <= 140:
-        raise Problem("--summary is one plain sentence Aidan reads on his phone: one line, 140 characters at most.")
+    cause, summary = plain_sentence("cause", options.cause), plain_sentence("summary", options.summary)
     if not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+", options.pr):
         raise Problem("--pr is the pull request's address, https://github.com/<owner>/<repo>/pull/<number>.")
     issue = github(f"issues/{options.number}")
     if state_of(issue) not in ("sent", "fixing"):
         raise Problem(f"Bug {options.number} is already {state_of(issue)}.")
-    fix = json.dumps({"summary": summary, "pullRequest": options.pr, "build": options.build}, ensure_ascii=False)
-    github(f"issues/{options.number}/comments", "POST", {"body": f"```moth-fix\n{fix}\n```"})
+    # The label comes last: Moth asks Aidan to check a bug once it says fixed, so all of it must be there by then.
+    after = save_picture(options.number, options.after) if options.after else None
+    tell(options.number, cause=cause, summary=summary, pullRequest=options.pr, build=options.build, after=after)
     set_state(issue, "fixed")
     if old := earlier_bug(issue):  # he judges the newest recording only
         set_state(github(f"issues/{old}"), "fixed", close=True)
@@ -508,8 +576,11 @@ def main(arguments=None):
     command("list", command_list, "new bugs, and those being fixed", number=False)
     command("pull", command_pull, "download a bug and write its report").add_argument("--to", help="folder to use")
     command("start", command_start, "take a bug").add_argument("--undo", action="store_true", help="put it back")
+    command("cause", command_cause, "say what breaks it, before it's fixed").add_argument("cause", help="one plain sentence")
     sub = command("fixed", command_fixed, "say it's fixed, once the pull request is merged")
-    sub.add_argument("--summary", required=True, help="one plain sentence for Aidan")
+    sub.add_argument("--cause", required=True, help="what broke it, in one plain sentence")
+    sub.add_argument("--summary", required=True, help="what changed, in one plain sentence")
+    sub.add_argument("--after", metavar="PICTURE", help="a screenshot of the same screen, taken from the fixed app")
     sub.add_argument("--pr", required=True, help="the pull request's address")
     sub.add_argument("--build", help="the build it's in, if there is one")
     command("demo", command_demo, "make a pretend bug", number=False).add_argument("--to", help="folder to use")
