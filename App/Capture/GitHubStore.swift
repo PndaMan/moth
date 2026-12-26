@@ -2,7 +2,6 @@ import Foundation
 import MothCore
 import Observation
 import Security
-import UIKit
 
 /// His bugs, on GitHub and on this phone.
 @MainActor @Observable final class GitHubStore: BugStore {
@@ -121,8 +120,8 @@ import UIKit
     private func send(_ draft: Recording) async throws {
         let id = draft.bug.localID
         // He sends it and puts the phone away.
-        let background = UIApplication.shared.beginBackgroundTask()
-        defer { UIApplication.shared.endBackgroundTask(background) }
+        let background = BackgroundTime()
+        defer { background.end() }
         let film = drafts.export(id), drafts = drafts, saved = draft
         try await Exporter.export(drafts.video(id), edit: draft.edit, to: film) { [weak self] done in
             Task { @MainActor in if self?.progress[id] != nil { self?.progress[id] = done * 0.6 } }

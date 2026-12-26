@@ -29,14 +29,14 @@ public enum MothKit {
         begin(key: key, app: app, skipping: skipping)
     }
 
-    /// Everything after the key was found. Tests come in here.
-    @MainActor static func begin(key: Data, app: LinkApp, skipping: Set<String> = [], port: UInt16 = LinkPlace.port) {
+    /// Everything after the key was found. Tests come in here, and say themselves when the screen is recorded.
+    @MainActor static func begin(key: Data, app: LinkApp, skipping: Set<String> = [], port: UInt16 = LinkPlace.port, watching: Bool = true) {
         Hub.shared.set(.init(key: key, app: app, skipping: skipping, port: port))
         NetworkWatch.install()
         #if canImport(UIKit)
         TapWatch.install()
         ScreenWatch.install()
-        RecordingWatch.shared.start()
+        if watching { RecordingWatch.shared.start() }
         #endif
     }
 

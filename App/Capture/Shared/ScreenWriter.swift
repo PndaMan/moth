@@ -94,7 +94,7 @@ final class ScreenWriter: @unchecked Sendable {
         let writers: [AVAssetWriter]? = lock.withLock {
             guard !closed else { return nil }
             closed = true
-            // The screen may not have changed for a while, so the last frame stays until now.
+            // The screen may not have changed for a while, but he may still have been talking about it.
             let end = max(Self.now, lastFrame ?? .zero)
             if let film, film.status == .writing, firstFrame != nil {
                 picture?.markAsFinished()
