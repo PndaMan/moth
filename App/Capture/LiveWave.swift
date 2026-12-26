@@ -12,14 +12,18 @@ import Foundation
     func start() {
         // One left over from a crash would sit there for hours.
         for old in Activity<MothActivity>.activities.map(\.id) { Task { await Self.end(old, nil, .immediate) } }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        activity = try? Activity.request(attributes: MothActivity(), content: .init(state: state, staleDate: nil)).id
+        request()
         beat = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 await self?.tick()
             }
         }
+    }
+
+    private func request() {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        activity = try? Activity.request(attributes: MothActivity(), content: .init(state: state, staleDate: nil)).id
     }
 
     func hear(_ level: Float) { loudest = max(loudest, level) }
@@ -44,6 +48,8 @@ import Foundation
     private func tick() async {
         state.wave = Array((state.wave + [loudest]).suffix(MothActivity.bars))
         loudest = 0
+        // Opened from Control Center, the app may not have been in front yet when it first asked.
+        if activity == nil { request() }
         await Self.update(activity, state)
     }
 

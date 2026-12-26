@@ -21,6 +21,9 @@ struct SessionFolder: Sendable, Hashable {
     /// Written by the app: the bug this records again, and when he tapped.
     var start: URL { url.appending(path: "start.json") }
 
+    /// Written by the app: what other apps told it.
+    var told: URL { url.appending(path: "told.json") }
+
     static func create(in root: URL) throws -> SessionFolder {
         let url = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

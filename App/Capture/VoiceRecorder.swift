@@ -110,7 +110,8 @@ import MothCore
                 for await note in center.notifications(named: AVAudioSession.interruptionNotification).map({ $0.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt }) {
                     // Closing at the start keeps the piece's length honest; the loop takes the microphone back.
                     if note == AVAudioSession.InterruptionType.began.rawValue { self?.end() }
-                    await self?.resume()
+                    // Often it's back before iOS says so. Then starting again would only cut a hole.
+                    if self?.engine?.isRunning != true { await self?.resume() }
                 }
             },
             Task { [weak self] in

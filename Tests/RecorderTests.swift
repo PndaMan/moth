@@ -18,8 +18,8 @@ import Testing
         try Film.voice(in: folder, start: notes.start - 1, seconds: 5)
         let app = LinkApp(name: "delune", bundle: "com.pndaman.delune", version: "0.1.0", build: "57")
         let told = [
-            (app: app, event: Event(at: notes.start - 60, kind: .log, title: "long before")),
-            (app: app, event: Event(at: notes.start + 1, kind: .log, title: "password=hunter2", level: "error")),
+            Told(app: app, event: Event(at: notes.start - 60, kind: .log, title: "long before")),
+            Told(app: app, event: Event(at: notes.start + 1, kind: .log, title: "password=hunter2", level: "error")),
         ]
         let (recording, video) = try await MothRecorder.make(
             folder: folder, told: told, again: nil, at: .now, info: Info(phone: "iPhone"), drafts: drafts

@@ -14,6 +14,8 @@ Gives [Moth](../../README.md) an app's logs, network calls, screens and taps whi
    Keep the app's own group first: that's where its Keychain items go by default.
 3. Call `MothKit.start()` when the app launches.
 
+If the app already logs its own calls, leave that category out with `MothKit.start(skipping: ["network"])`.
+
 `Logger` lines, `URLSession` calls and screens with a navigation title come by themselves. Add `.mothScreen("Player")` to a
 screen without a title, and `MothKit.contents(data, of: response)` for calls made with a session delegate.
 

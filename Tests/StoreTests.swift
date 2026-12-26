@@ -38,11 +38,13 @@ private actor YesGitHub: Transport {
         await github.set(down: true)
         await #expect(throws: URLError.self) { try await store.send(recording, video: video) }
         #expect(store.bugs.map(\.state) == [.draft])
+        #expect(store.failed[recording.bug.localID] == "No connection.")
         #expect(try await store.recording(for: store.bugs[0]).0.edit.trim == 0.5...1.5)
 
         await github.set(down: false)
         try await store.send(recording, video: video)
         #expect(store.bugs.map(\.state) == [.sent])
+        #expect(store.failed.isEmpty)
         #expect(store.bugs[0].id == 9)
         #expect(await github.uploads.count == 1)
         #expect(drafts.all().isEmpty)
