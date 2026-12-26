@@ -1,0 +1,17 @@
+# Tests tools/moth.py. The app has its own workflow.
+name: tools
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: [tools/**, .github/workflows/tools.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python3 -m unittest discover tools
