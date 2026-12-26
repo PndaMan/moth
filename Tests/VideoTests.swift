@@ -100,11 +100,13 @@ import Testing
         let second = schedule.next(frameAt: 4)
         #expect(second.repeats == [2, 2.25, 3.25] && second.own == 4)
         #expect(schedule.next(frameAt: 4.001).own == nil)
-        #expect(schedule.next(frameAt: 7).own == nil)
+        let late = schedule.next(frameAt: 7)
+        #expect(late.repeats == [5] && late.own == nil)
+        #expect(schedule.rest() == [6 - 1 / 60])
         #expect(schedule.rest().isEmpty)
         var still = FrameSchedule(kept: 0...3.5, marks: [])
         _ = still.next(frameAt: 0)
-        #expect(still.rest() == [1, 2, 3])
+        #expect(still.rest() == [1, 2, 3, 3.5 - 1 / 60])
     }
 
     @Test func turnsASidewaysPhone() {
@@ -126,6 +128,12 @@ import Testing
         #expect(size.height == 1920)
         let bytes = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max
         #expect(bytes < 2_000_000)
+    }
+
+    @Test func hearsHisEnglish() {
+        #expect(Transcriber.order(for: Locale(identifier: "en_ZA")).first?.identifier == "en_GB")
+        #expect(Transcriber.order(for: Locale(identifier: "en_US")).first?.identifier == "en_US")
+        #expect(Transcriber.order(for: Locale(identifier: "de_DE")).first?.identifier == "de_DE")
     }
 
     @Test func wordsShareTheirTime() {

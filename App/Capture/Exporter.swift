@@ -184,8 +184,17 @@ struct FrameSchedule {
         return (repeats, at)
     }
 
-    /// No more frames: what's left to repeat until the end.
-    mutating func rest() -> [TimeInterval] { fill(until: end) }
+    /// No more frames: what's left to repeat until the end, with one right at it. A video ends where its last frame
+    /// starts, whatever the file is told.
+    mutating func rest() -> [TimeInterval] {
+        var times = fill(until: end)
+        let final = end - 1 / 60
+        if let last, final - last > Self.tick {
+            times.append(final)
+            self.last = final
+        }
+        return times
+    }
 
     private mutating func fill(until limit: TimeInterval) -> [TimeInterval] {
         guard var at = last else { return [] }
