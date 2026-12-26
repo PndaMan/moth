@@ -13,6 +13,9 @@ import Security
     /// 0...1 for a bug on its way, by `localID`.
     private(set) var progress: [UUID: Double] = [:]
 
+    /// Why a bug didn't get through, by `localID`. It's still here and can be sent again.
+    private(set) var failed: [UUID: String] = [:]
+
     var isConnected: Bool { token != nil }
     private var token: String?
 
@@ -94,11 +97,28 @@ import Security
         }
         try drafts.save(draft)
         progress[id] = 0
+        failed[id] = nil
         show()
         defer {
             progress[id] = nil
             show()
         }
+        do { try await send(draft) } catch {
+            failed[id] = (error as? GitHubError)?.sentence ?? (error is URLError ? "No connection." : "Moth couldn’t make the video.")
+            throw error
+        }
+    }
+
+    /// The picture of the fixed screen, fetched once.
+    func after(for bug: Bug) async throws -> URL? {
+        guard let fix = bug.fix, fix.after != nil else { return nil }
+        let place = films.picture(bug.id)
+        if FileManager.default.fileExists(atPath: place.path()) { return place }
+        return try await github.picture(of: fix, to: place)
+    }
+
+    private func send(_ draft: Recording) async throws {
+        let id = draft.bug.localID
         let film = drafts.export(id), drafts = drafts, saved = draft
         try await Exporter.export(drafts.video(id), edit: draft.edit, to: film) { [weak self] done in
             Task { @MainActor in if self?.progress[id] != nil { self?.progress[id] = done * 0.6 } }
@@ -128,6 +148,13 @@ import Security
     func works(_ bug: Bug) async throws {
         try await github.close(bug.id)
         if let index = remote.firstIndex(where: { $0.id == bug.id }) { remote[index].state = .done }
+        // The recordings before this one are the same bug.
+        var older = bug.again
+        while let number = older, let index = remote.firstIndex(where: { $0.id == number }), remote[index].state != .done {
+            try await github.close(number)
+            remote[index].state = .done
+            older = remote[index].again
+        }
         show()
     }
 
@@ -135,6 +162,7 @@ import Security
     func remove(_ bug: Bug) {
         guard bug.state == .draft else { return }
         drafts.remove(bug.localID)
+        failed[bug.localID] = nil
         show()
     }
 
@@ -146,7 +174,9 @@ import Security
         }
         let local = Set(waiting.map(\.localID))
         // An issue whose upload broke off is still a draft here, not a second card.
-        bugs = waiting + remote.filter { !local.contains($0.localID) }
+        // And a bug he recorded again shows once, as the newest recording.
+        let recordedAgain = Set((waiting + remote).compactMap(\.again))
+        bugs = waiting + remote.filter { !local.contains($0.localID) && !recordedAgain.contains($0.id) }
     }
 }
 

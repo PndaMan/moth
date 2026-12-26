@@ -23,6 +23,8 @@ private actor FakeGitHub: Transport {
     func body(_ issue: Int) -> String { issues[issue]?["body"] as? String ?? "" }
     func state(_ issue: Int) -> String { issues[issue]?["state"] as? String ?? "" }
     func file(_ name: String, tag: String) -> Data? { releases[tag]?.assets.first { $0.1 == name }.flatMap { files[$0.0] } }
+    var pictures: [String: Data] = [:]
+    func put(_ data: Data, at path: String) { pictures[path] = data }
     func count() -> Int { issues.count }
     func said(_ issue: Int) -> [String] { comments[issue] ?? [] }
 
@@ -56,6 +58,9 @@ private actor FakeGitHub: Transport {
         }
         switch (method, parts.first, parts.count) {
         case ("GET", nil, _): return try reply(200, ["private": true])
+        case ("GET", "contents", _):
+            let picture = pictures[parts.dropFirst().joined(separator: "/")]
+            return try picture.map { try reply(200, $0) } ?? reply(404, [:])
         case ("POST", "issues", 1):
             next += 1
             issues[next] = ["number": next, "state": "open", "created_at": "2026-12-26T19:00:00Z", "labels": []]
@@ -160,6 +165,15 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
         #expect(try await github.bugs()[0].state == .done)
     }
 
+    @Test func theFixedScreen() async throws {
+        let place = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".png")
+        await fake.put(Data("png".utf8), at: "after/12.png")
+        #expect(try await github.picture(of: Fix(summary: "x", after: "after/12.png"), to: place) == place)
+        #expect(try Data(contentsOf: place) == Data("png".utf8))
+        #expect(try await github.picture(of: Fix(summary: "x", after: "after/13.png"), to: place) == nil)
+        #expect(try await github.picture(of: Fix(summary: "x"), to: place) == nil)
+    }
+
     @Test func plainErrors() async throws {
         let none = GitHub(transport: fake, token: { nil })
         await #expect(throws: GitHubError.signedOut) { try await none.bugs() }
@@ -176,6 +190,11 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
         #expect(IssueText.fix(in: "```\n{\"summary\":\"x\"}\n```") == nil)
         #expect(IssueText.fix(in: "```moth-fix\n{\"summary\":\"  \"}\n```") == nil)
         #expect(IssueText.fix(in: "```moth-fix\n{\"summary\":\"x\",\"pullRequest\":\"https://evil.example/pull/1\"}\n```") == Fix(summary: "x"))
+        #expect(IssueText.fix(in: "```moth-fix\n{\"summary\":\"\",\"cause\":\"The list came back empty.\"}\n```") == Fix(summary: "", cause: "The list came back empty."))
+        #expect(IssueText.fix(in: "```moth-fix\n{\"summary\":\"x\",\"after\":\"after/12.png\"}\n```")?.after == "after/12.png")
+        for path in ["after/../recording.json", "/after/1.png", "after/1.png?x", "after/.png", "after/a.png", "x/1.png", "after/1.png/2.png"] {
+            #expect(!IssueText.isPicture(path))
+        }
         #expect(IssueText.fix(in: "```moth-fix\r\n{\"summary\":\"a\"}\r\n```\r\n```moth-fix\r\n{\"summary\":\"b\"}\r\n```")?.summary == "b")
     }
 

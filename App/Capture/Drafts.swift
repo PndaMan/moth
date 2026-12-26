@@ -54,6 +54,7 @@ struct Films: Sendable {
     }
 
     func video(_ number: Int) -> URL { root.appending(path: "bug-\(number).mp4") }
+    func picture(_ number: Int) -> URL { root.appending(path: "bug-\(number)-after.png") }
     private func json(_ number: Int) -> URL { root.appending(path: "bug-\(number).json") }
 
     func load(_ number: Int) -> Recording? {
