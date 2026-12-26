@@ -13,6 +13,7 @@ extension Services {
             remove: { store.remove($0) },
             progress: { store.progress[$0.localID] },
             problem: { store.problem },
+            after: { try? await store.after(for: $0) },
             open: { recorder.open($0) }
         )
     }
