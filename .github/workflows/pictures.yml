@@ -1,6 +1,8 @@
 # Photographs every screen and walks the flow with a finger. Only when a screen changed.
 name: pictures
 on:
+  push:
+    branches: [screens-build]
   pull_request:
     paths: ["App/Screens/**", "App/Design/**", "App/Demo/**", "App/Assets.xcassets/**", "App/MothApp.swift", "UITests/**", "tools/pictures.sh", ".github/workflows/pictures.yml"]
   workflow_dispatch:
@@ -20,7 +22,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild build-for-testing -project Moth.xcodeproj -scheme MothUITests -configuration Debug \
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath .dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E "error:|warning: |BUILD|TEST BUILD" || { tail -40 build.log; exit 1; }
+            -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath .dd CODE_SIGNING_ALLOWED=NO 2>&1 > build.log || { grep -E 'error:' build.log | sort -u | head -150; tail -5 build.log; exit 1; }; grep -E 'warning:' build.log | sort -u | head -60
       - name: Pictures
         run: tools/pictures.sh .dd/Build/Products/Debug-iphonesimulator/Moth.app pictures
       - name: Flow
