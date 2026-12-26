@@ -126,11 +126,12 @@ enum VoiceReader {
         let quiet = [Float](repeating: 0, count: bars)
         let asset = AVURLAsset(url: url)
         // A video can also carry the recorded app's own sound. The bars are his voice alone.
-        guard let tracks = try? await asset.loadTracks(withMediaType: .audio), let track = await SoundTracks.voice(in: tracks),
+        guard let tracks = try? await asset.loadTracks(withMediaType: .audio),
+              case let voices = await SoundTracks.voices(in: tracks), !voices.isEmpty,
               let length = try? await asset.load(.duration).seconds, length > 0,
               let reader = try? AVAssetReader(asset: asset) else { return quiet }
         let rate = 8000.0
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        let output = AVAssetReaderAudioMixOutput(audioTracks: voices, audioSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
             AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
             AVLinearPCMIsNonInterleaved: false,
@@ -141,12 +142,13 @@ enum VoiceReader {
         guard reader.startReading() else { return quiet }
         var sums = [Float](repeating: 0, count: bars), counts = [Float](repeating: 0, count: bars)
         let perBar = max(1, Int(length * rate) / bars)
-        var seen = 0
         while let buffer = output.copyNextSampleBuffer() {
             guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
             let bytes = CMBlockBufferGetDataLength(block)
             var samples = [Int16](repeating: 0, count: bytes / 2)
             guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: samples.count * 2, destination: &samples) == noErr else { continue }
+            // Placed by its own time, because a phone call leaves a gap in his voice.
+            var seen = max(0, Int(CMSampleBufferGetPresentationTimeStamp(buffer).seconds * rate))
             for sample in samples {
                 let bar = min(bars - 1, seen / perBar)
                 let value = Float(sample) / 32768
