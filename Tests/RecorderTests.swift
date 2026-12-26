@@ -44,7 +44,9 @@ import Testing
         let (recording, video) = try await MothRecorder.make(folder: folder, told: [], again: nil, at: .now, info: Info(), drafts: drafts)
         // A tone has no words, so what came before the film is kept by its sound.
         #expect(abs(recording.bug.duration - 5) < 0.2, "\(recording.bug.duration)")
-        #expect(await Composer.isReadable(video))
+        #expect(try await Composer.hasPicture(video))
+        // The lost film stays as it was, in case it can be saved after all.
+        #expect(try Data(contentsOf: folder.screen) == Data("not a film".utf8))
         #expect(await Loudness.bars(in: video, count: 5)[0] > 0.5)
     }
 

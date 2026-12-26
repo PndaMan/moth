@@ -16,6 +16,8 @@ struct SessionFolder: Sendable, Hashable {
 
     /// A QuickTime film: only that kind can be read up to its last seconds when the writer was killed.
     var screen: URL { url.appending(path: "screen.mov") }
+    /// Stands in for the film if that has no picture. The film itself is never written over.
+    var still: URL { url.appending(path: "still.mov") }
     /// Touched every second by the extension while it films. A screen that stands still sends no frames, so the film's
     /// own date says nothing.
     var pulse: URL { url.appending(path: "pulse") }
@@ -63,8 +65,16 @@ struct SessionFolder: Sendable, Hashable {
 
     /// Whether the extension is filming into this folder right now.
     func isFilming(within age: TimeInterval = 4) -> Bool {
-        guard let date = (try? FileManager.default.attributesOfItem(atPath: pulse.path())[.modificationDate]) as? Date else { return false }
-        return date.timeIntervalSinceNow > -age
+        (quietFor ?? .infinity) < age
+    }
+
+    /// How long the extension hasn't touched its pulse, or nil if it never did.
+    var quietFor: TimeInterval? {
+        ((try? FileManager.default.attributesOfItem(atPath: pulse.path())[.modificationDate]) as? Date).map { -$0.timeIntervalSinceNow }
+    }
+
+    var age: TimeInterval {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path())[.creationDate]) as? Date).map { -$0.timeIntervalSinceNow } ?? .infinity
     }
 
     func remove() { try? FileManager.default.removeItem(at: url) }

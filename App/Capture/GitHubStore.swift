@@ -24,6 +24,8 @@ import UIKit
     @ObservationIgnored private let films: Films
     @ObservationIgnored private let transport: any Transport
     @ObservationIgnored private var remote: [Bug] = []
+    @ObservationIgnored private var sending: [UUID: (edit: Edit, work: Task<Void, any Error>)] = [:]
+    @ObservationIgnored private var isRetrying = false
     @ObservationIgnored private let list: URL
     /// Films are kept this long; GitHub keeps them for good.
     @ObservationIgnored var keepDays = 30
@@ -89,10 +91,16 @@ import UIKit
     }
 
     /// Burns the edit in and sends it. If it fails, it stays as a draft with its edit, and sending again goes on where
-    /// it stopped.
+    /// it stopped. Sending a bug that's on its way with another edit replaces it, so what he hid last stays hidden.
     func send(_ recording: Recording, video: URL) async throws {
         let id = recording.bug.localID
-        guard progress[id] == nil else { return }
+        var mayExist = false
+        while let old = sending[id] {
+            if old.edit == recording.edit { return }
+            old.work.cancel()
+            _ = await old.work.result
+            mayExist = true
+        }
         guard token != nil else { throw GitHubError.signedOut }
         var draft = recording
         draft.bug.id = max(draft.bug.id, drafts.load(id)?.bug.id ?? 0)
@@ -103,26 +111,44 @@ import UIKit
             try FileManager.default.copyItem(at: video, to: drafts.video(id))
         }
         try drafts.save(draft)
-        let triedBefore = drafts.wantsSending(id)
+        mayExist = mayExist || drafts.wantsSending(id)
         drafts.setWantsSending(id)
         progress[id] = 0
         failed[id] = nil
         show()
-        defer {
-            progress[id] = nil
-            show()
-        }
-        do { try await send(draft, triedBefore: triedBefore) } catch {
+        let ready = draft, check = mayExist
+        let work = Task { try await push(ready, mayExist: check) }
+        sending[id] = (ready.edit, work)
+        let result = await work.result
+        sending[id] = nil
+        progress[id] = nil
+        if case .failure(let error) = result, !(error is CancellationError), (error as? URLError)?.code != .cancelled {
             failed[id] = (error as? GitHubError)?.sentence ?? (error is URLError ? "No connection." : "Moth couldn’t make the video.")
-            throw error
         }
+        show()
+        try result.get()
+    }
+
+    /// He opened a bug that hasn't got through, to change it: nothing goes out until he presses Send again.
+    func hold(_ bug: Bug) {
+        drafts.setWantsSending(bug.localID, false)
+        sending[bug.localID]?.work.cancel()
     }
 
     /// Goes on with what he sent before the phone was put away or the connection was gone.
     func retry() {
-        guard token != nil else { return }
-        for draft in drafts.all() where drafts.wantsSending(draft.bug.localID) && progress[draft.bug.localID] == nil {
-            Task { try? await send(draft, video: drafts.video(draft.bug.localID)) }
+        guard token != nil, !isRetrying else { return }
+        let waiting = drafts.all().map(\.bug.localID).filter { drafts.wantsSending($0) && sending[$0] == nil }
+        guard !waiting.isEmpty else { return }
+        isRetrying = true
+        Task {
+            defer { isRetrying = false }
+            // Making the videos is work, so first see whether they can go anywhere.
+            guard (try? await github.check()) != nil else { return }
+            for id in waiting {
+                guard drafts.wantsSending(id), sending[id] == nil, let draft = drafts.load(id) else { continue }
+                try? await send(draft, video: drafts.video(id))
+            }
         }
     }
 
@@ -134,17 +160,22 @@ import UIKit
         return try await github.picture(of: fix, to: place)
     }
 
-    private func send(_ draft: Recording, triedBefore: Bool) async throws {
+    private func push(_ draft: Recording, mayExist: Bool) async throws {
         let id = draft.bug.localID
         // He sends it and puts the phone away.
         let background = BackgroundTime()
         defer { background.end() }
         let film = drafts.export(id), drafts = drafts, saved = draft
-        try await Exporter.export(drafts.video(id), edit: draft.edit, to: film) { [weak self] done in
-            Task { @MainActor in if self?.progress[id] != nil { self?.progress[id] = done * 0.6 } }
+        if !drafts.isExported(id, as: draft.edit) {
+            drafts.setExported(id, as: nil)
+            try await Exporter.export(drafts.video(id), edit: draft.edit, to: film) { [weak self] done in
+                Task { @MainActor in if self?.progress[id] != nil { self?.progress[id] = done * 0.6 } }
+            }
+            drafts.setExported(id, as: draft.edit)
         }
         progress[id] = 0.6
-        let number = try await github.send(draft, video: film, mayExist: triedBefore) { number in
+        try Task.checkCancellation()
+        let number = try await github.send(draft, video: film, mayExist: mayExist) { number in
             var copy = saved
             copy.bug.id = number
             try? drafts.save(copy)

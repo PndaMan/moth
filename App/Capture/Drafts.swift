@@ -44,7 +44,20 @@ struct Drafts: Sendable {
     /// He pressed Send, and it hasn't got through yet.
     private func mark(_ id: UUID) -> URL { folder(id).appending(path: "send") }
     func wantsSending(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: mark(id).path()) }
-    func setWantsSending(_ id: UUID) { try? Data().write(to: mark(id)) }
+    func setWantsSending(_ id: UUID, _ wants: Bool = true) {
+        if wants { try? Data().write(to: mark(id)) } else { try? FileManager.default.removeItem(at: mark(id)) }
+    }
+
+    /// The edit that `export.mp4` holds, once it's whole.
+    private func exported(_ id: UUID) -> URL { folder(id).appending(path: "export.json") }
+    func isExported(_ id: UUID, as edit: Edit) -> Bool {
+        guard FileManager.default.fileExists(atPath: export(id).path()), let data = try? Data(contentsOf: exported(id)) else { return false }
+        return (try? MothJSON.decode(Edit.self, from: data)) == edit
+    }
+    func setExported(_ id: UUID, as edit: Edit?) {
+        try? FileManager.default.removeItem(at: exported(id))
+        if let edit { try? MothJSON.encode(edit).write(to: exported(id), options: .atomic) }
+    }
 
     func remove(_ id: UUID) { try? FileManager.default.removeItem(at: folder(id)) }
 }

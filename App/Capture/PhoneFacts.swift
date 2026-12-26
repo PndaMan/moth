@@ -52,6 +52,27 @@ enum PhoneFacts {
     }
 }
 
+/// Counts how often Moth left the front. iOS stops a lot of work there, so an odd result may only mean that.
+@MainActor enum Away {
+    private(set) static var times = 0
+    private static var watch: Task<Void, Never>?
+
+    static func start() {
+        guard watch == nil else { return }
+        watch = Task {
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didEnterBackgroundNotification).map({ _ in () }) { times += 1 }
+        }
+    }
+
+    /// Whether Moth has left since `times` was this, or isn't in front now.
+    static func happened(since before: Int) -> Bool { times != before || isAway }
+
+    static var isAway: Bool { UIApplication.shared.applicationState == .background }
+}
+
+/// Moth left the front in the middle of it. Nothing is lost; it has to be done again.
+struct Interrupted: Error {}
+
 /// Which app the bug is in.
 enum AppGuess {
     static let unknown = "Another app"

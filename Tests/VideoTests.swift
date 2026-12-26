@@ -45,7 +45,7 @@ import Testing
         for name in ["screen.mov", "screen.json", "sound.m4a"] {
             try FileManager.default.copyItem(at: folder.url.appending(path: name), to: copy.url.appending(path: name))
         }
-        #expect(await Composer.isReadable(copy.screen))
+        #expect(try await Composer.hasPicture(copy.screen))
         #expect(await BroadcastEngine.rescue(copy))
         #expect((ScreenNotes.read(copy)?.duration ?? 0) > 2)
         #expect(try await Film.color(copy.screen, x: 0.5, y: 0.5, at: 0.5).r < 90)

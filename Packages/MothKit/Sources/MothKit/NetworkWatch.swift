@@ -46,6 +46,8 @@ enum NetworkWatch {
     }
 
     private static func follow(_ task: URLSessionTask) {
+        // An offline stream is a task too, and doesn't take these questions. An upload is a data task.
+        guard task is URLSessionDataTask || task is URLSessionDownloadTask else { return }
         guard let scheme = task.originalRequest?.url?.scheme?.lowercased(), scheme == "http" || scheme == "https", state.begin(task) else { return }
         let start = LinkPlace.hostTime
         // `state` is documented as observable. It says completed after the last byte, whoever the delegate is.

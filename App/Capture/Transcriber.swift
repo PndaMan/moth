@@ -10,9 +10,9 @@ enum Transcriber {
         try? await AssetInventory.assetInstallationRequest(supporting: [module])?.downloadAndInstall()
     }
 
-    /// The words in a sound file, timed from its start. Empty if this phone can't do it.
-    static func words(in file: URL) async -> [Word] {
-        guard let (module, results) = await module(), let sound = try? AVAudioFile(forReading: file), sound.length > 0 else { return [] }
+    /// The words in a sound file, timed from its start. Empty if there are none, nil if it didn't work.
+    static func words(in file: URL) async -> [Word]? {
+        guard let (module, results) = await module(), let sound = try? AVAudioFile(forReading: file), sound.length > 0 else { return nil }
         let length = Double(sound.length) / sound.processingFormat.sampleRate
         let work = Task { await write(file, module, results) }
         // A missing model without a network must not keep the recording from him. The race isn't a task group, because
@@ -21,14 +21,15 @@ enum Transcriber {
             let answer = First(continuation)
             Task { answer.give(await work.value) }
             Task {
-                try? await Task.sleep(for: .seconds(max(20, length)))
-                answer.give([])
+                // This clock stands still while the phone sleeps, and so does the work.
+                try? await Task.sleep(for: .seconds(max(20, length)), clock: .suspending)
+                answer.give(nil)
                 work.cancel()
             }
         }
     }
 
-    private static func write(_ file: URL, _ module: any SpeechModule, _ results: Texts) async -> [Word] {
+    private static func write(_ file: URL, _ module: any SpeechModule, _ results: Texts) async -> [Word]? {
         do {
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
                 try await request.downloadAndInstall()
@@ -41,7 +42,7 @@ enum Transcriber {
                 await analyzer.cancelAndFinishNow()
             }
             return try await words
-        } catch { return [] }
+        } catch { return nil }
     }
 
     /// The closest language this phone can write down: his own, else any English.
@@ -131,12 +132,12 @@ enum Transcriber {
 /// Takes the first answer and ignores the rest.
 private final class First: @unchecked Sendable {
     private let lock = NSLock()
-    private var continuation: CheckedContinuation<[Word], Never>?
+    private var continuation: CheckedContinuation<[Word]?, Never>?
 
-    init(_ continuation: CheckedContinuation<[Word], Never>) { self.continuation = continuation }
+    init(_ continuation: CheckedContinuation<[Word]?, Never>) { self.continuation = continuation }
 
-    func give(_ words: [Word]) {
-        let waiting = lock.withLock { () -> CheckedContinuation<[Word], Never>? in
+    func give(_ words: [Word]?) {
+        let waiting = lock.withLock { () -> CheckedContinuation<[Word]?, Never>? in
             defer { continuation = nil }
             return continuation
         }

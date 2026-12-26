@@ -13,6 +13,8 @@ import UIKit
     private var watch: Task<Void, Never>?
     private var hasStarted = false
     private var isDone = false
+    /// Since when the extension has given no sign of life although the phone is in use.
+    private var quietSince: Date?
 
     init(folder: SessionFolder) {
         self.folder = folder
@@ -61,8 +63,18 @@ import UIKit
             onEvent?(.started(Date(timeIntervalSinceNow: -min(ago, 24 * 3600))))
         }
         if notes.finished {
-            if notes.duration > 0 { finish(.finished) } else { finish(.failed(notes.problem ?? "The screen recording is empty.")) }
+            if notes.duration > 0 { return finish(.finished) }
+            // The film never got a picture, but he may have talked.
+            Task { finish(await Self.rescue(folder) ? .finished : .failed(notes.problem ?? "The screen recording is empty.")) }
+            return
         }
+        // iOS closed the extension. He must not go on talking to a film that ended. A locked phone lets it sleep, so
+        // it gets a few seconds after that.
+        guard hasStarted, let quiet = folder.quietFor, quiet > 10, UIApplication.shared.isProtectedDataAvailable else { return quietSince = nil }
+        let since = quietSince ?? .now
+        quietSince = since
+        guard since.timeIntervalSinceNow < -5 else { return }
+        Task { finish(await Self.rescue(folder) ? .finished : .failed("The screen recording got lost.")) }
     }
 
     private func finish(_ event: CaptureEvent) {
@@ -77,7 +89,7 @@ import UIKit
     /// Writes the notes the extension didn't get to. Returns false if there's no film worth keeping.
     static func rescue(_ folder: SessionFolder) async -> Bool {
         guard var notes = ScreenNotes.read(folder), notes.start > 0 else { return false }
-        if notes.finished { return notes.duration > 0 }
+        if notes.finished, notes.duration > 0 { return true }
         // Nothing readable in the film still leaves his voice, and that's the main part.
         let film = (try? await AVURLAsset(url: folder.screen).load(.duration).seconds) ?? 0
         let voice = VoiceRecorder.pieces(in: folder.url).map { $0.start + $0.duration }.max() ?? 0
