@@ -53,8 +53,33 @@ import XCTest
 
         send.tap()
         XCTAssertTrue(send.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Sent"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(shelf(app, "Being fixed", 5).waitForExistence(timeout: 8), "The new bug is on the home screen")
         picture("flow-sent")
+    }
+
+    /// A heading on the home screen, with how many bugs are under it.
+    private func shelf(_ app: XCUIApplication, _ title: String, _ count: Int) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", title, "\(count)")).firstMatch
+    }
+
+    func testWorksClosesABug() {
+        let app = start()
+        XCTAssertTrue(shelf(app, "Ready to check", 3).waitForExistence(timeout: 8))
+        app.buttons["Works"].firstMatch.tap()
+        XCTAssertTrue(shelf(app, "Ready to check", 2).waitForExistence(timeout: 6))
+        picture("flow-works")
+    }
+
+    func testOpenABugAndCompare() {
+        let app = start("-screen", "before-after")
+        let line = app.descendants(matching: .any)["Before and after"].firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 10))
+        XCTAssertEqual(line.value as? String, "Both")
+        app.buttons["After"].firstMatch.tap()
+        expectation(for: NSPredicate(format: "value == 'After'"), evaluatedWith: line)
+        waitForExpectations(timeout: 5)
+        app.buttons["Before"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 4), "Before plays the video")
     }
 
     func testDeleteAsksFirst() {

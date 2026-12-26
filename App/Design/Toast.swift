@@ -42,7 +42,7 @@ extension View {
                     .id(shown.id)
                     .task {
                         AccessibilityNotification.Announcement(String(localized: shown.spoken)).post()
-                        try? await Task.sleep(for: .seconds(1.8))
+                        try? await Task.sleep(for: .seconds(2.2))
                         if toast.wrappedValue == shown { toast.wrappedValue = nil }
                     }
             }
