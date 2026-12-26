@@ -19,7 +19,7 @@ import UIKit
     @ObservationIgnored private let container: @MainActor () -> URL?
 
     /// Everything about the recording that's running.
-    private final class Session {
+    @MainActor private final class Session {
         let folder: SessionFolder
         let again: Bug?
         let at: Date

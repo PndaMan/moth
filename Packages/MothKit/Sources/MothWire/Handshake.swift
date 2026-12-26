@@ -55,7 +55,7 @@ public struct Seal: Sendable {
 
     public mutating func close(_ data: Data) throws -> Data {
         let box = try ChaChaPoly.seal(data, using: key, nonce: nonce())
-        return box.ciphertext + box.tag
+        return Data(box.ciphertext) + Data(box.tag)
     }
 
     public mutating func open(_ data: Data) throws -> Data {

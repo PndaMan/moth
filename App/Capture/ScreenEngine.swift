@@ -47,7 +47,6 @@ import ScreenCaptureKit
         let scale = CGFloat(filter.pointPixelScale)
         configuration.width = Int(filter.contentRect.width * scale) / 2 * 2
         configuration.height = Int(filter.contentRect.height * scale) / 2 * 2
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
         configuration.capturesAudio = true
         configuration.excludesCurrentProcessAudio = true
         let stream = SCStream(filter: filter, configuration: configuration, delegate: ears)

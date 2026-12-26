@@ -71,6 +71,7 @@ jobs:
         if: failure()
         with:
           name: logs
+          if-no-files-found: ignore
           path: |
             build.log
             test.log
