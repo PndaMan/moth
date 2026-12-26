@@ -1,0 +1,167 @@
+# XcodeGen spec: `xcodegen generate`. The .xcodeproj, Info.plists and entitlements under Generated/ are made
+# from this file and never committed.
+name: Moth
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: false
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: "1"
+    MOTH_BUNDLE_ID: com.pndaman.moth
+    # The App Group the app, the broadcast extension and the control share. Register it once in the portal.
+    MOTH_APP_GROUP: group.$(MOTH_BUNDLE_ID)
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+    SWIFT_EMIT_LOC_STRINGS: NO
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+packages:
+  MothCore:
+    path: Packages/MothCore
+  MothKit:
+    path: Packages/MothKit
+
+targets:
+  Moth:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    dependencies:
+      - package: MothCore
+      # Only the wire format and handshake. MothKit itself belongs in the apps being recorded.
+      - package: MothKit
+        product: MothWire
+      - target: MothBroadcast
+      - target: MothControls
+    settings:
+      base:
+        PRODUCT_NAME: Moth
+        PRODUCT_BUNDLE_IDENTIFIER: $(MOTH_BUNDLE_ID)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+      configs:
+        # MOTH_APP: code shared with the extensions that only makes sense in the app's own process.
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG MOTH_APP
+        Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: MOTH_APP
+    info:
+      path: Generated/Moth-Info.plist
+      properties:
+        CFBundleDisplayName: Moth
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIUserInterfaceStyle: Dark
+        ITSAppUsesNonExemptEncryption: false
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
+        NSMicrophoneUsageDescription: Moth records what you say about the bug.
+        NSSpeechRecognitionUsageDescription: Moth writes down what you say, on this iPhone.
+        # Used from iOS 27, where Moth films the screen itself.
+        NSScreenCaptureUsageDescription: Moth films the screen so you can show the bug.
+        # audio keeps the voice going while you use the other app; screen-capture is iOS 27's.
+        UIBackgroundModes: [audio, screen-capture]
+        CFBundleURLTypes:
+          - CFBundleURLName: $(MOTH_BUNDLE_ID)
+            CFBundleURLSchemes: [moth]
+        MothAppGroup: $(MOTH_APP_GROUP)
+        MothBroadcastID: $(MOTH_BUNDLE_ID).broadcast
+        # Ends in a dot. Empty in unsigned builds, where the shared Keychain group doesn't exist.
+        MothKeychainPrefix: $(AppIdentifierPrefix)
+    entitlements:
+      path: Generated/Moth.entitlements
+      properties:
+        com.apple.security.application-groups: [$(MOTH_APP_GROUP)]
+        # The first one is the default, and only Moth can read it: the GitHub token lives there.
+        # The second is shared with his other apps and holds nothing but the hand-shake key.
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(MOTH_BUNDLE_ID)
+          - $(AppIdentifierPrefix)com.pndaman.moth.shared
+    scheme:
+      testTargets:
+        - MothTests
+
+  # iOS 26: ReplayKit runs this while the screen is broadcast. It writes the video into the App Group.
+  MothBroadcast:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Broadcast
+      - path: App/Capture/Shared
+    settings:
+      base:
+        PRODUCT_NAME: MothBroadcast
+        PRODUCT_BUNDLE_IDENTIFIER: $(MOTH_BUNDLE_ID).broadcast
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: Generated/MothBroadcast-Info.plist
+      properties:
+        CFBundleDisplayName: Moth
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        MothAppGroup: $(MOTH_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    entitlements:
+      path: Generated/MothBroadcast.entitlements
+      properties:
+        com.apple.security.application-groups: [$(MOTH_APP_GROUP)]
+
+  # The Control Center button and the Live Activity.
+  MothControls:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Controls
+      - path: App/Capture/Shared
+    settings:
+      base:
+        PRODUCT_NAME: MothControls
+        PRODUCT_BUNDLE_IDENTIFIER: $(MOTH_BUNDLE_ID).controls
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: Generated/MothControls-Info.plist
+      properties:
+        CFBundleDisplayName: Moth
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        MothAppGroup: $(MOTH_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Generated/MothControls.entitlements
+      properties:
+        com.apple.security.application-groups: [$(MOTH_APP_GROUP)]
+
+  MothTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Moth
+      - package: MothCore
+      - package: MothKit
+        product: MothWire
+      - package: MothKit
+        product: MothKit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: $(MOTH_BUNDLE_ID).tests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Moth.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Moth
+        BUNDLE_LOADER: $(TEST_HOST)
