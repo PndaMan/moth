@@ -42,6 +42,10 @@ public struct Fix: Codable, Sendable, Hashable {
     public var summary: String
     public var pullRequest: URL?
     public var build: String?
+    /// One plain sentence: what broke it.
+    public var cause: String = ""
+    /// Path of a picture of the fixed screen in moth-bugs.
+    public var after: String?
 
     public init(summary: String, pullRequest: URL? = nil, build: String? = nil) {
         self.summary = summary

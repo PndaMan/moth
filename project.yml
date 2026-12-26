@@ -53,6 +53,8 @@ targets:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG MOTH_APP
         Release:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: MOTH_APP
+          # The made-up bugs' videos and pictures stay out of the real app.
+          EXCLUDED_SOURCE_FILE_NAMES: $(SRCROOT)/App/Demo/*
     info:
       path: Generated/Moth-Info.plist
       properties:
@@ -127,6 +129,8 @@ targets:
     sources:
       - path: Controls
       - path: App/Capture/Shared
+      - path: App/Design/Shared
+      - path: App/Assets.xcassets
     settings:
       base:
         PRODUCT_NAME: MothControls
@@ -165,3 +169,20 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(MOTH_BUNDLE_ID).tests
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Moth.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Moth
         BUNDLE_LOADER: $(TEST_HOST)
+
+  # Walks through the app with a finger, on made-up bugs.
+  MothUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Moth
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: $(MOTH_BUNDLE_ID).uitests
+        TEST_TARGET_NAME: Moth
+    scheme:
+      testTargets:
+        - MothUITests
