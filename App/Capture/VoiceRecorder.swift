@@ -1,5 +1,6 @@
 import AVFoundation
 import MothCore
+import UIKit
 
 /// Records his voice from the first tap, and keeps doing it while he's in the other app.
 ///
@@ -12,7 +13,9 @@ import MothCore
     private var writer: PieceWriter?
     private var watching: [Task<Void, Never>] = []
     private var isOn = false
-    private var count = 0
+
+    /// False while a call or another app has the microphone.
+    var isHearing: Bool { engine?.isRunning == true }
 
     init(folder: URL, onLevel: @escaping @MainActor (Float) -> Void) {
         self.folder = folder
@@ -63,11 +66,11 @@ import MothCore
 
     // MARK: One piece
 
-    private func begin() throws {
+    private func begin(mixing: Bool = true) throws {
         let session = AVAudioSession.sharedInstance()
         // Mixing means Moth never silences the app he's showing, and that app's sound doesn't cut Moth off.
         // Headphones stay in music quality: no hands-free profile, so the phone's own microphone is used.
-        try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
+        try session.setCategory(.playAndRecord, mode: .default, options: mixing ? [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP] : [.defaultToSpeaker, .allowBluetoothA2DP])
         try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try session.setActive(true)
 
@@ -81,7 +84,6 @@ import MothCore
         try engine.start()
         self.engine = engine
         self.writer = writer
-        count += 1
     }
 
     private func end() {
@@ -97,6 +99,10 @@ import MothCore
         end()
         while isOn, engine == nil, !Task.isCancelled {
             do { try begin() } catch {
+                end()
+                // From behind another app iOS may refuse a microphone that's shared. His voice matters more than the
+                // other app's sound, so then Moth asks for it alone.
+                if UIApplication.shared.applicationState != .active, (try? begin(mixing: false)) != nil { return }
                 end()
                 try? await Task.sleep(for: .milliseconds(700))
             }
@@ -160,7 +166,7 @@ final class PieceWriter: @unchecked Sendable {
     func write(_ buffer: AVAudioPCMBuffer, _ time: AVAudioTime) {
         lock.withLock {
             guard !closed, buffer.frameLength > 0 else { return }
-            let start = time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime) : ProcessInfo.processInfo.systemUptime
+            let start = time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime) : CMClockGetTime(CMClockGetHostTimeClock()).seconds
             // iOS can swallow sound without a word. A new piece puts what follows back in its place.
             if file != nil, abs(start - expected) > 0.12 { file = nil }
             expected = start + Double(buffer.frameLength) / buffer.format.sampleRate
@@ -192,6 +198,14 @@ enum Loudness {
     static func level(power: Float) -> Float {
         let decibels = 10 * log10(max(power, 1e-9))
         return min(max((decibels + 52) / 42, 0), 1)
+    }
+
+    /// When someone starts to speak in a file, or nil if nobody does. Three loud moments in a row, so a tap on the phone
+    /// doesn't count.
+    static func firstSound(in url: URL) async -> TimeInterval? {
+        guard let length = try? await AVURLAsset(url: url).load(.duration).seconds, length > 0.2, length.isFinite else { return nil }
+        let step = 0.05, levels = await bars(in: url, count: Int(length / step))
+        return levels.indices.dropLast(2).first { levels[$0] > 0.35 && levels[$0 + 1] > 0.35 && levels[$0 + 2] > 0.35 }.map { Double($0) * step }
     }
 
     /// Bars for a waveform: the loudest moment in each of `count` equal parts of an audio or video file.

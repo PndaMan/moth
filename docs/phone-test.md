@@ -7,8 +7,8 @@ Ten minutes, on iOS 26. Write down the number of anything that goes differently.
 3. **Voice in the other app.** Record 30 seconds in delune while music plays. The music keeps playing, and your voice is there to the end.
 4. **Lips and screen.** Say "now" each time you tap something. In the video, word and tap fall together.
 5. **Stopping, three ways.** The black bar at the top, the red pill, and Stop on the Lock Screen. Each time Moth ends up with the video, and iOS shows no error.
-6. **Interrupted.** Let someone call you while you record. After the call your voice comes back by itself.
-7. **Moth closed.** While recording, swipe Moth away in the app switcher, then stop from the red pill. Open Moth: the video is there.
+6. **Interrupted.** Let someone call you while you record in another app. Your voice comes back by itself after the call. If it doesn’t, open Moth once: does it come back then?
+7. **Moth closed.** While recording, swipe Moth away in the app switcher, then stop from the red pill, and once more from the Lock Screen. Open Moth: the video is there.
 8. **Words.** The words match what you said, in your own accent.
 9. **Logs.** With MothKit in delune, open an album while recording. Its calls show up under Network.
 10. **Long one.** Record five minutes. It still ends well.

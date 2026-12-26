@@ -11,9 +11,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
             // Normally the app made a folder at the first tap. If he started the broadcast straight from Control Center,
             // there's none, so this makes one and Moth finds it later.
             var folder = SessionFolder.current(in: container)
+            // One film per folder. Taken, so a later broadcast without Moth can't land on this one.
+            SessionFolder.clearCurrent(in: container)
+            if let taken = folder, FileManager.default.fileExists(atPath: taken.notes.path()) { folder = nil }
             if folder == nil {
                 folder = try SessionFolder.create(in: SessionFolder.root(in: container))
-                try folder?.makeCurrent(in: container)
             }
             guard let folder else { return }
             let writer = ScreenWriter(folder: folder)

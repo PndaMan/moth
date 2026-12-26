@@ -7,7 +7,11 @@ import UIKit
 /// Makes one recording at a time: voice from the first tap, the screen from Start Broadcast, logs from his own apps,
 /// and at the end one video with the words he said.
 @MainActor @Observable final class MothRecorder: Recorder {
-    static let shared = MothRecorder()
+    static let shared: MothRecorder = {
+        // Gets the speech model before his first recording needs it.
+        Task.detached(priority: .utility) { await Transcriber.prepare() }
+        return MothRecorder()
+    }()
 
     private(set) var phase: RecorderPhase = .idle
     private(set) var level: Float = 0
@@ -30,6 +34,7 @@ import UIKit
         var voice: VoiceRecorder?
         var engine: (any CaptureEngine)?
         var listener: LinkListener?
+        var hasFilmed = false
 
         init(folder: SessionFolder, again: Bug?, at: Date) {
             self.folder = folder
@@ -60,9 +65,12 @@ import UIKit
     func listen(again bug: Bug?) async {
         switch phase {
         case .listening:
+            if let session, let container = container() { try? session.folder.makeCurrent(in: container) }
             await session?.engine?.present()
             return
-        case .recording, .finishing: return
+        case .recording: return
+        // He stopped from the red pill and already wants the next one. The last one is on disk and `recover` makes it.
+        case .finishing: if let session { close(session, removing: false) }
         case .idle, .ready, .failed: break
         }
         // One left ready isn't lost: it's saved as a draft and stays in the list.
@@ -80,6 +88,7 @@ import UIKit
             }
             try voice.start()
             session.voice = voice
+            session.wave.isHearing = { [weak voice] in voice?.isHearing == true }
             session.wave.start()
             try StartNote(at: session.at, again: bug).write(folder)
             try folder.makeCurrent(in: container)
@@ -92,7 +101,11 @@ import UIKit
     }
 
     func stop() async {
-        guard let session else { return }
+        guard let session else {
+            // Moth was closed while the broadcast went on, and this Stop is what woke it up. `finished` follows.
+            Signal.stop.post()
+            return LiveWave.clear()
+        }
         switch phase {
         case .listening: discard()
         case .recording:
@@ -132,9 +145,13 @@ import UIKit
             switch event {
             case .started(let since):
                 guard self.phase == .listening else { return }
+                session.hasFilmed = true
                 self.phase = .recording(since: since)
                 session.wave.show(.recording, since: since)
             case .finished:
+                Task { await self.finish(session) }
+            case .failed where session.hasFilmed:
+                // Without the film there's still his voice.
                 Task { await self.finish(session) }
             case .failed(let sentence):
                 self.close(session, removing: true)
@@ -219,8 +236,12 @@ import UIKit
     nonisolated static func make(
         folder: SessionFolder, told: [Told], again: Bug?, at: Date, info: Info, drafts: Drafts
     ) async throws -> (Recording, URL) {
-        guard let notes = ScreenNotes.read(folder), notes.duration > 0 else { throw CocoaError(.fileReadNoSuchFile) }
         var pieces = VoiceRecorder.pieces(in: folder.url)
+        guard await BroadcastEngine.rescue(folder), let notes = ScreenNotes.read(folder) else { throw CocoaError(.fileReadNoSuchFile) }
+        if await !Composer.isReadable(folder.screen) {
+            guard !pieces.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            try await Composer.still(in: folder)
+        }
         if let voice = notes.voice {
             pieces.append(VoicePiece(file: folder.broadcastVoice.lastPathComponent, start: voice.start, duration: voice.duration, source: .broadcast))
         }
@@ -231,7 +252,13 @@ import UIKit
         for piece in pieces where used.contains(piece.file) {
             spoken[piece.file] = await Transcriber.words(in: folder.url.appending(path: piece.file))
         }
-        let first = pieces.compactMap { piece in spoken[piece.file]?.first.map { piece.start + $0.start } }.min()
+        var first = pieces.compactMap { piece in spoken[piece.file]?.first.map { piece.start + $0.start } }.min()
+        if spoken.values.allSatisfy(\.isEmpty) {
+            // Nothing could be written down, so go by the sound: what he said before the screen was on has to stay.
+            for piece in pieces where first == nil && piece.start < notes.start {
+                first = await Loudness.firstSound(in: folder.url.appending(path: piece.file)).map { piece.start + $0 }
+            }
+        }
         let line = Timeline(videoStart: notes.start, videoDuration: notes.duration, pieces: pieces, spokeAt: first)
 
         let words = line.voice.flatMap { insert -> [Word] in
@@ -270,16 +297,20 @@ import UIKit
 
     /// What a closed or crashed app left behind, and broadcasts started without Moth, become drafts.
     private func recover() async {
-        guard let container = container(), !isRecovering else { return }
+        // Writing words down and joining films needs the app in front.
+        guard let container = container(), !isRecovering, UIApplication.shared.applicationState != .background else { return }
         isRecovering = true
         defer { isRecovering = false }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: SessionFolder.root(in: container).path())) ?? []
         for name in names {
             let folder = SessionFolder(url: SessionFolder.root(in: container).appending(path: name, directoryHint: .isDirectory))
             guard session?.folder.url.lastPathComponent != name, !leaving.contains(name) else { continue }
-            // Still being written? The extension touches its film every two seconds.
             let touched = (try? FileManager.default.attributesOfItem(atPath: folder.screen.path())[.modificationDate]) as? Date
-            if ScreenNotes.read(folder)?.finished != true, let touched, touched.timeIntervalSinceNow > -10 { continue }
+            if ScreenNotes.read(folder)?.finished != true {
+                // Still filming? The extension sleeps while the phone is locked, so it gets a moment to wake up.
+                if !folder.isFilming(), folder.isFilming(within: 24 * 3600) { try? await Task.sleep(for: .seconds(2.5)) }
+                if folder.isFilming() { continue }
+            }
             guard await BroadcastEngine.rescue(folder) else {
                 if session?.folder.url.lastPathComponent != name, !leaving.contains(name) { folder.remove() }
                 continue

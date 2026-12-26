@@ -10,15 +10,21 @@ import Foundation
     private var loudest: Float = 0
 
     func start() {
-        // One left over from a crash would sit there for hours.
-        for old in Activity<MothActivity>.activities.map(\.id) { Task { await Self.end(old, nil, .immediate) } }
+        Self.clear()
         request()
         beat = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
+                // Cancelled in its sleep: one more tick would put up an activity nobody ends.
+                guard !Task.isCancelled else { return }
                 await self?.tick()
             }
         }
+    }
+
+    /// One left over from a crash would sit there for hours.
+    static func clear() {
+        for old in Activity<MothActivity>.activities.map(\.id) { Task { await end(old, nil, .immediate) } }
     }
 
     private func request() {
@@ -27,6 +33,9 @@ import Foundation
     }
 
     func hear(_ level: Float) { loudest = max(loudest, level) }
+
+    /// Whether Moth has the microphone right now.
+    var isHearing: @MainActor () -> Bool = { true }
 
     func show(_ stage: MothActivity.ContentState.Stage, since: Date? = nil) {
         state.stage = stage
@@ -48,6 +57,7 @@ import Foundation
     private func tick() async {
         state.wave = Array((state.wave + [loudest]).suffix(MothActivity.bars))
         loudest = 0
+        state.deaf = !isHearing()
         // Opened from Control Center, the app may not have been in front yet when it first asked.
         if activity == nil { request() }
         await Self.update(activity, state)

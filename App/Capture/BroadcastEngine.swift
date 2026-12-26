@@ -78,7 +78,11 @@ import UIKit
     static func rescue(_ folder: SessionFolder) async -> Bool {
         guard var notes = ScreenNotes.read(folder), notes.start > 0 else { return false }
         if notes.finished { return notes.duration > 0 }
-        guard let duration = try? await AVURLAsset(url: folder.screen).load(.duration).seconds, duration > 0.3 else { return false }
+        // Nothing readable in the film still leaves his voice, and that's the main part.
+        let film = (try? await AVURLAsset(url: folder.screen).load(.duration).seconds) ?? 0
+        let voice = VoiceRecorder.pieces(in: folder.url).map { $0.start + $0.duration }.max() ?? 0
+        let duration = max(film, voice - notes.start)
+        guard duration > 0.3, duration.isFinite else { return false }
         notes.duration = duration
         notes.finished = true
         notes.write(folder)

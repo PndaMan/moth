@@ -1,5 +1,7 @@
 import AVFoundation
+import CoreImage
 import MothCore
+import UIKit
 
 /// Which sound track is his voice and which is the recorded app. The language tag is the one mark that stays on a
 /// track through every file: `zxx` means "no language".
@@ -84,6 +86,57 @@ enum Composer {
         }
         try? FileManager.default.removeItem(at: target)
         try await session.export(to: target, as: .mov)
+    }
+
+    /// Whether the film has a picture to show.
+    static func isReadable(_ film: URL) async -> Bool {
+        let asset = AVURLAsset(url: film)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first, let range = try? await track.load(.timeRange),
+              range.duration.seconds > 0 else { return false }
+        let maker = AVAssetImageGenerator(asset: asset)
+        maker.requestedTimeToleranceAfter = .positiveInfinity
+        return (try? await maker.image(at: range.start)) != nil
+    }
+
+    /// Stands in for a film that got lost, so his voice still becomes a bug.
+    static func still(in folder: SessionFolder) async throws {
+        let size = CGSize(width: 590, height: 1278)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(white: 0.07, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            let text = NSAttributedString(string: "No picture", attributes: [
+                .font: UIFont.systemFont(ofSize: 40, weight: .semibold), .foregroundColor: UIColor(white: 0.6, alpha: 1),
+            ])
+            text.draw(at: CGPoint(x: (size.width - text.size().width) / 2, y: size.height * 0.45))
+        }
+        try? FileManager.default.removeItem(at: folder.screen)
+        let writer = try AVAssetWriter(outputURL: folder.screen, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: Int(size.width), kCVPixelBufferHeightKey as String: Int(size.height),
+        ])
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        writer.startSession(atSourceTime: .zero)
+        var buffer: CVPixelBuffer?
+        guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess,
+              let buffer, let picture = image.cgImage else { throw CocoaError(.fileWriteUnknown) }
+        CIContext().render(CIImage(cgImage: picture), to: buffer)
+        // Two frames, because the second gives the first its length.
+        for frame in 0..<2 {
+            while !input.isReadyForMoreMediaData, writer.status == .writing { try await Task.sleep(for: .milliseconds(5)) }
+            guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 10)) else {
+                throw writer.error ?? CocoaError(.fileWriteUnknown)
+            }
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
     }
 
     /// Fine enough for both 44.1 and 48 kHz sound.
