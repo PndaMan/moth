@@ -1,71 +1,46 @@
 import Foundation
 import ObjectiveC
-import OSLog
-
 func say(_ s: String) { print(s); fflush(stdout) }
-typealias Resume = @convention(c) (AnyObject, Selector) -> Void
-nonisolated(unsafe) var watches: [NSKeyValueObservation] = []
-
-func chain(_ type: AnyClass, _ name: String) {
-    var c: AnyClass? = type
-    let sel = NSSelectorFromString(name)
-    while let k = c {
-        var n: UInt32 = 0
-        let list = class_copyMethodList(k, &n)
-        var own = false
-        if let list { for i in 0..<Int(n) where method_getName(list[i]) == sel { own = true }; free(list) }
-        say("  \(NSStringFromClass(k)) own \(name): \(own)")
-        c = class_getSuperclass(k)
-    }
-}
-
 let session = URLSession(configuration: .ephemeral)
-let sample = session.dataTask(with: URL(string: "https://localhost")!)
-say("type(of:) \(type(of: sample)) object_getClass \(object_getClass(sample)!)")
-chain(object_getClass(sample)!, "resume")
-chain(object_getClass(sample)!, "state")
-chain(object_getClass(session)!, "dataTaskWithRequest:completionHandler:")
-
-let sel = #selector(URLSessionTask.resume)
-var owner: AnyClass = object_getClass(sample)!
-let method = class_getInstanceMethod(owner, sel)!
-while let p = class_getSuperclass(owner), let above = class_getInstanceMethod(p, sel), above == method { owner = p }
-say("owner \(owner)")
-let original = unsafeBitCast(method_getImplementation(method), to: Resume.self)
-let block: @convention(block) (AnyObject) -> Void = { object in
-    let t = object as? URLSessionTask
-    say("RESUME \(t?.originalRequest?.url?.path ?? "?") isTask \(t != nil) state \(t?.state.rawValue ?? -1)")
-    if let t {
-        watches.append(t.observe(\.state) { t, _ in say("KVO \(t.originalRequest?.url?.path ?? "?") state \(t.state.rawValue)") })
+var c: AnyClass? = object_getClass(session)
+typealias Four = @convention(c) (AnyObject, Selector, AnyObject?, AnyObject?) -> AnyObject?
+typealias Five = @convention(c) (AnyObject, Selector, AnyObject?, AnyObject?, AnyObject?) -> AnyObject?
+typealias Six = @convention(c) (AnyObject, Selector, AnyObject?, AnyObject?, AnyObject?, AnyObject?) -> AnyObject?
+while let k = c {
+    var n: UInt32 = 0
+    if let list = class_copyMethodList(k, &n) {
+        for i in 0..<Int(n) {
+            let m = list[i], sel = method_getName(m), name = NSStringFromSelector(sel)
+            guard name.contains("ompletionHandler:"), name.lowercased().contains("task") else { continue }
+            say("\(NSStringFromClass(k)) \(name) \(String(cString: method_getTypeEncoding(m)!))")
+            guard name.lowercased().contains("datatask") else { continue }
+            let imp = method_getImplementation(m)
+            switch method_getNumberOfArguments(m) {
+            case 4:
+                let o = unsafeBitCast(imp, to: Four.self)
+                let b: @convention(block) (AnyObject, AnyObject?, AnyObject?) -> AnyObject? = { s, a, b in say("HIT \(name) handler \(b != nil)"); return o(s, sel, a, b) }
+                method_setImplementation(m, imp_implementationWithBlock(b))
+            case 5:
+                let o = unsafeBitCast(imp, to: Five.self)
+                let b: @convention(block) (AnyObject, AnyObject?, AnyObject?, AnyObject?) -> AnyObject? = { s, a, b, d in say("HIT \(name) handler \(d != nil)"); return o(s, sel, a, b, d) }
+                method_setImplementation(m, imp_implementationWithBlock(b))
+            case 6:
+                let o = unsafeBitCast(imp, to: Six.self)
+                let b: @convention(block) (AnyObject, AnyObject?, AnyObject?, AnyObject?, AnyObject?) -> AnyObject? = { s, a, b, d, e in say("HIT \(name) handler \(e != nil)"); return o(s, sel, a, b, d, e) }
+                method_setImplementation(m, imp_implementationWithBlock(b))
+            default: say("  args \(method_getNumberOfArguments(m))")
+            }
+        }
+        free(list)
     }
-    original(object, sel)
+    c = class_getSuperclass(k)
 }
-method_setImplementation(method, imp_implementationWithBlock(block))
-
-func clock(_ name: String, _ work: () -> Int) {
-    let a = Date(); let n = work(); say("\(name): \(n) in \(Int(Date().timeIntervalSince(a) * 1000)) ms")
-}
-
-for path in ["async", "async2"] {
-    do { let (_, r) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:8123/\(path)")!); say("got \((r as! HTTPURLResponse).statusCode)") } catch { say("err \(error)") }
-}
-await withCheckedContinuation { (d: CheckedContinuation<Void, Never>) in
-    URLSession(configuration: .ephemeral).dataTask(with: URL(string: "http://127.0.0.1:8123/handler")!) { _, r, _ in say("handler \((r as? HTTPURLResponse)?.statusCode ?? 0)"); d.resume() }.resume()
-}
-try? await Task.sleep(for: .seconds(1))
-let log = Logger(subsystem: "com.pndaman.test", category: "page")
-log.error("Track list failed to load")
-log.info("just info")
-try? await Task.sleep(for: .milliseconds(300))
-for round in 0..<3 {
-    clock("open \(round)") { (try? OSLogStore(scope: .currentProcessIdentifier)) == nil ? 0 : 1 }
-    guard let store = try? OSLogStore(scope: .currentProcessIdentifier) else { continue }
-    let since = Date.now.addingTimeInterval(-3)
-    clock("plain") { ((try? store.getEntries(at: store.position(date: since)))?.reduce(0) { n, _ in n + 1 }) ?? -1 }
-    clock("no position") { ((try? store.getEntries())?.reduce(0) { n, _ in n + 1 }) ?? -1 }
-    let p = NSPredicate(format: "NOT (subsystem BEGINSWITH 'com.apple.')")
-    clock("predicate") { ((try? store.getEntries(at: store.position(date: since), matching: p))?.reduce(0) { n, e in n + (e.composedMessage.contains("Track") || e.composedMessage.contains("just") ? 1 : 0) }) ?? -1 }
-    let q = NSPredicate(format: "NOT (subsystem BEGINSWITH 'com.apple.') AND date >= %@", since as NSDate)
-    clock("predicate date") { ((try? store.getEntries(matching: q))?.reduce(0) { n, e in n + (e.composedMessage.contains("Track") || e.composedMessage.contains("just") ? 1 : 0) }) ?? -1 }
-}
+let url = URL(string: "http://127.0.0.1:8123/x")!
+say("-- shared.data(from:)"); _ = try? await URLSession.shared.data(from: url)
+say("-- shared.data(for:)"); _ = try? await URLSession.shared.data(for: URLRequest(url: url))
+say("-- own.data(for:)"); _ = try? await session.data(for: URLRequest(url: url))
+say("-- upload"); _ = try? await session.upload(for: { var r = URLRequest(url: url); r.httpMethod = "POST"; return r }(), from: Data("x".utf8))
+say("-- url handler"); await withCheckedContinuation { (d: CheckedContinuation<Void, Never>) in session.dataTask(with: url) { _, _, _ in d.resume() }.resume() }
+say("-- request handler"); await withCheckedContinuation { (d: CheckedContinuation<Void, Never>) in session.dataTask(with: URLRequest(url: url)) { _, _, _ in d.resume() }.resume() }
+say("-- bytes"); _ = try? await session.bytes(from: url)
 exit(0)
