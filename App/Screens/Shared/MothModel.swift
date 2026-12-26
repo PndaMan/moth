@@ -81,12 +81,16 @@ import SwiftUI
     }
 
     private func notSent(_ error: any Error) {
+        // Stopped because he opened it to change it.
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
         toast = Toast(kind: .trouble, text: "Not sent")
         if let error = error as? GitHubError, error == .signedOut || error == .noAccess { connecting = true }
     }
 
     /// Opens an unsent recording in the editor.
     func edit(_ bug: Bug) {
+        // First, or the version without what he is about to hide could still go out.
+        services.hold(bug)
         Task {
             guard let (recording, video) = try? await store.recording(for: bug) else {
                 toast = Toast(kind: .trouble, text: "Can’t open it")

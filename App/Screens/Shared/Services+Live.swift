@@ -11,6 +11,7 @@ extension Services {
             appsWithLogs: { ["delune"] },
             letGo: { recorder.clear() },
             remove: { store.remove($0) },
+            hold: { store.hold($0) },
             progress: { store.progress[$0.localID] },
             problem: { store.problem },
             after: { try? await store.after(for: $0) },

@@ -73,6 +73,18 @@ import Testing
         #expect(MothModel(services: services).bugs.map(\.id) == [12])
     }
 
+    /// Before anything else, or what he is about to hide could still go out.
+    @Test func openingAWaitingBugHoldsItBack() async throws {
+        var held: [UUID] = []
+        var services = Services.demo()
+        services.hold = { held.append($0.localID) }
+        let model = MothModel(services: services), bug = Demo.checking.recording.bug
+        model.edit(bug)
+        #expect(held == [bug.localID] && model.draft == nil)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.draft?.recording.bug.localID == bug.localID)
+    }
+
     @Test func aSentBugLeavesTheEditorAndLands() async throws {
         let model = MothModel(services: .demo(phase: .ready(Demo.fresh.recording, Demo.fresh.url)))
         model.send(Demo.fresh.recording, video: Demo.fresh.url)
