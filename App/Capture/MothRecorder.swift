@@ -300,7 +300,7 @@ import UIKit
 
         let quote = Quote.pick(from: words) ?? ""
         // Recorded again it's still the same bug, so it keeps its name.
-        let title = again?.title ?? Title.fallback(quote)
+        let fallback = Title.fallback(quote), title = again?.title ?? fallback
         var bug = Bug(
             app: again?.app ?? app, title: title, titleBy: again?.title == nil ? .phone : again?.titleBy, quote: quote,
             duration: line.duration, recordedAt: at, again: again.flatMap { $0.id > 0 ? $0.id : nil },
@@ -317,11 +317,11 @@ import UIKit
                 if let title = await Patience.answer(within: Titler.moment, { await naming.value }) {
                     bug.title = title
                     recording.bug = bug
-                } else {
-                    Task { if let title = await naming.value { await drafts.name(id, title) } }
                 }
             }
             try drafts.save(recording)
+            // Too slow just now, but it may still come.
+            if let naming, recording.bug.title == fallback { Task { if let title = await naming.value { await drafts.name(id, title) } } }
         } catch {
             naming?.cancel()
             drafts.remove(id)

@@ -10,6 +10,9 @@ private actor YesGitHub: Transport {
     var isSlow = false
     func set(slow: Bool) { isSlow = slow }
     var issues = "[]"
+    /// The titles it was told, in order, and whether it was told to close one.
+    var titles: [String] = []
+    var closed = false
     func set(list: [String]) { issues = "[" + list.joined(separator: ",") + "]" }
     func set(down: Bool) { isDown = down }
 
@@ -24,6 +27,10 @@ private actor YesGitHub: Transport {
     private func answer(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         if isDown { throw URLError(.notConnectedToInternet) }
         let path = request.url!.path()
+        if request.httpMethod == "PATCH", let change = try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any] {
+            if let title = change["title"] as? String { titles.append(title) }
+            if change["state"] as? String == "closed" { closed = true }
+        }
         let body = path.hasSuffix("/moth-bugs") ? #"{"private":true}"# : path.hasSuffix("/issues/comments") ? "[]" : path.hasSuffix("/issues") && request.httpMethod == "GET" ? issues
             : path.contains("/releases") ? #"{"id":5,"html_url":"https://github.com/x","assets":[]}"#
             : #"{"number":9,"title":"x","body":"","state":"open","labels":[],"created_at":"2026-12-26T19:00:00Z","updated_at":"2026-12-26T19:00:00Z"}"#
@@ -123,6 +130,47 @@ private actor YesGitHub: Transport {
         await github.set(down: false)
         try await store.delete(store.bugs[0])
         #expect(store.bugs.isEmpty)
+    }
+
+    /// GitHub took all of it but the name. The bug is sent, and the name follows.
+    @Test func aNameGivenOnTheWayArrives() async throws {
+        let folder = try Film.folder(), drafts = Drafts(root: Film.file("drafts")), github = YesGitHub()
+        _ = try await Film.screen(in: folder, seconds: 1)
+        let (recording, video) = try await MothRecorder.make(folder: folder, told: [], again: nil, at: .now, info: Info(), drafts: drafts)
+        let store = GitHubStore(drafts: drafts, films: Films(root: Film.file("films")), transport: github, token: "t"), id = recording.bug.localID
+        await github.set(slow: true)
+        let first = Task { try await store.send(recording, video: video) }
+        for _ in 0..<200 where !drafts.isExported(id, as: recording.edit) { try await Task.sleep(for: .milliseconds(50)) }
+        try await store.rename(recording.bug, to: "First")
+        await github.set(slow: false)
+        try await first.value
+        #expect(store.bugs.map(\.name) == ["First"] && store.bugs[0].state == .sent && store.bugs[0].titleBy == .him)
+        for _ in 0..<100 { if await github.titles.last == "First" { break }; try await Task.sleep(for: .milliseconds(20)) }
+        #expect(await github.titles.last == "First")
+
+        // Two at once: the last one is the last to arrive.
+        let bug = store.bugs[0]
+        async let second: Void = store.rename(bug, to: "Second")
+        async let third: Void = store.rename(bug, to: "Third")
+        _ = try await (second, third)
+        #expect(await github.titles.last == store.bugs[0].name)
+    }
+
+    /// Deleted while GitHub was making the issue: its answer never came, but the bug mustn't come back.
+    @Test func deletedOnTheWayStaysAway() async throws {
+        let folder = try Film.folder(), drafts = Drafts(root: Film.file("drafts")), github = YesGitHub()
+        _ = try await Film.screen(in: folder, seconds: 1)
+        let (recording, video) = try await MothRecorder.make(folder: folder, told: [], again: nil, at: .now, info: Info(), drafts: drafts)
+        let store = GitHubStore(drafts: drafts, films: Films(root: Film.file("films")), transport: github, token: "t"), id = recording.bug.localID
+        await github.set(down: true)
+        await #expect(throws: URLError.self) { try await store.send(recording, video: video) }
+        await github.set(down: false)
+        let body = #"<!-- moth {\"duration\":1,\"localID\":\"\#(id)\",\"recordedAt\":\"2026-12-26T19:00:00Z\"} -->"#
+        await github.set(list: [#"{"number":9,"title":"x","body":"\#(body)","state":"open","labels":[{"name":"app:delune"}],"created_at":"2026-12-26T19:00:00Z","updated_at":"2026-12-26T19:00:00Z"}"#])
+        try await store.delete(store.bugs[0])
+        for _ in 0..<100 { if await github.closed { break }; try await Task.sleep(for: .milliseconds(20)) }
+        #expect(await github.closed)
+        #expect(store.bugs.isEmpty && drafts.all().isEmpty)
     }
 
     /// The first time the phone knows no bug at all, and next time it needs no network for them.

@@ -70,6 +70,11 @@ struct Drafts: Sendable {
         if wants { try? Data().write(to: mark(id)) } else { try? FileManager.default.removeItem(at: mark(id)) }
     }
 
+    /// Something of it may be on GitHub already, even if no answer ever came.
+    private func trace(_ id: UUID) -> URL { folder(id).appending(path: "tried") }
+    func hasTried(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: trace(id).path()) }
+    func setTried(_ id: UUID) { try? Data().write(to: trace(id)) }
+
     /// The edit that `export.mp4` holds, once it's whole.
     private func exported(_ id: UUID) -> URL { folder(id).appending(path: "export.json") }
     func isExported(_ id: UUID, as edit: Edit) -> Bool {

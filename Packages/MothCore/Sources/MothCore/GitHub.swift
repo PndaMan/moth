@@ -95,7 +95,10 @@ public struct GitHub: Sendable {
 
     // MARK: Sending
 
-    /// Sends a bug and returns its issue number.
+    /// The issue a bug became, and when GitHub had all of it.
+    public struct Sent: Sendable { public var number: Int, at: Date }
+
+    /// Sends a bug.
     ///
     /// The issue comes first because its number names the release, but it only gets the label `sent` once the video
     /// is up, so no agent starts on half a bug. If something breaks on the way, call it again with the number
@@ -103,7 +106,7 @@ public struct GitHub: Sendable {
     /// issue without its answer getting here; `mayExist` looks for that one first.
     public func send(
         _ recording: Recording, video: URL, mayExist: Bool = false, created: @Sendable (Int) async -> Void = { _ in }
-    ) async throws -> Int {
+    ) async throws -> Sent {
         var recording = Sanitizer.recording(recording.edit.isEmpty ? recording : recording.burned())
         recording.bug.state = .sent
         let app = IssueText.label(for: recording.bug.app)
@@ -126,12 +129,12 @@ public struct GitHub: Sendable {
         try await upload(MothJSON.encode(recording), named: "recording.json", type: "application/json", to: release)
         try await upload(video, named: "video.mp4", type: "video/mp4", to: release)
 
-        _ = try await call("PATCH", "/issues/\(number)", [
+        let at = try await patch(number, [
             "title": IssueText.title(recording.bug), "body": IssueText.body(recording, release: release.html_url),
             "labels": [app, BugState.sent.rawValue],
         ])
         if let again = recording.bug.again { try await reopen(again, recordedAgainAs: number) }
-        return number
+        return Sent(number: number, at: at)
     }
 
     /// He checked it and it works.

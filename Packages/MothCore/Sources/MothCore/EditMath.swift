@@ -46,12 +46,13 @@ extension Recording {
     public func burned() -> Recording {
         let kept = edit.kept(of: bug.duration)
         var copy = self
-        copy.words = words.compactMap { word in
+        let left = words.compactMap { word -> Word? in
             let start = max(word.start, kept.lowerBound), end = min(word.end, kept.upperBound)
             // A word that's mostly outside was cut on purpose.
             guard end > start, end - start >= (word.end - word.start) / 2 else { return nil }
-            return Word(text: word.text, start: start - kept.lowerBound, end: end - kept.lowerBound)
+            return Word(text: word.text, start: start, end: end)
         }
+        copy.words = left.map { Word(text: $0.text, start: $0.start - kept.lowerBound, end: $0.end - kept.lowerBound) }
         copy.events = events.compactMap { event in
             guard kept.contains(event.at) else { return nil }
             var moved = event
@@ -59,16 +60,21 @@ extension Recording {
             return moved
         }
         copy.bug.duration = kept.upperBound - kept.lowerBound
-        if copy.words != words, !words.isEmpty, let quote = Quote.pick(from: copy.words), !copy.spoke(bug.quote) {
-            copy.bug.quote = quote
-        }
-        // What he cut away can't stay behind in a name the phone made from it.
-        if copy.words != words, let title = bug.title, bug.titleBy == .phone {
-            let left = Set(copy.words.map { Quote.letters($0.text) }), cut = Set(words.map { Quote.letters($0.text) }).subtracting(left)
-            if title.split(separator: " ").contains(where: { cut.contains(Quote.letters(String($0))) }) {
-                copy.bug.title = Title.fallback(copy.bug.quote)
-                if copy.bug.title == nil { copy.bug.titleBy = nil }
+        if edit.trim != nil {
+            // What he cut away can't stay behind in the quote, in a name the phone made from it, or as the screen's name.
+            let isNew = !words.isEmpty && !copy.spoke(bug.quote)
+            if isNew { copy.bug.quote = Quote.pick(from: left) ?? "" }
+            // Recorded again, the name is from the first time.
+            if bug.titleBy == .phone, bug.again == nil, let title = bug.title {
+                let gone = title.split(separator: " ").contains { part in
+                    words.contains { Title.alike(String(part), $0.text) } && !left.contains { Title.alike(String(part), $0.text) }
+                }
+                if isNew || gone {
+                    copy.bug.title = Title.fallback(copy.bug.quote)
+                    copy.bug.titleBy = copy.bug.title == nil ? nil : .phone
+                }
             }
+            if bug.place != nil { copy.bug.place = Quote.place(words: left, events: events.filter { $0.at <= kept.upperBound }) }
         }
         if !edit.strokes.isEmpty {
             // A line from before the cut shows from the first moment that's left.

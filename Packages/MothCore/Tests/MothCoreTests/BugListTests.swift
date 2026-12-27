@@ -96,6 +96,35 @@ import Testing
         #expect(list[1]?.fix?.summary == "Done.")
     }
 
+    /// What he did here holds until GitHub has it, over any number of lists and restarts.
+    @Test func owedToGitHub() async throws {
+        await fill(3)
+        var list = BugList()
+        _ = try await read(&list)
+        list.rename(2, to: "His name")
+        list.drop(list[1]!.localID, number: 0)
+        list.drop(UUID(), number: 3)
+        list = try MothJSON.decode(BugList.self, from: MothJSON.encode(list))
+        _ = try await read(&list, now: FakeGitHub.now + 90_000)
+        #expect(list[2]?.name == "His name" && list.renamed == [2: "His name"])
+        #expect(list.leaving == [1, 3], "One was found by its ID alone")
+        list.remove(1)
+        list.settleName(2, back: ("Bug number 2", .phone))
+        #expect(list[2]?.name == "Bug number 2" && list[2]?.titleBy == .phone && list.renamed.isEmpty && list.leaving == [3])
+    }
+
+    @Test func justSentStaysSent() async throws {
+        await fill(1)
+        var list = BugList()
+        _ = try await read(&list)
+        let stale = try github.decode([MothCore.Issue].self, await github.call("GET", "/issues?state=all&per_page=100&page=1"))
+        var bug = list.bugs[0]
+        bug.title = "Newer"
+        list.add(bug, at: stale[0].updated_at + 5)
+        list.take(.init(content: .issues(stale)))
+        #expect(list.bugs.map(\.name) == ["Newer"])
+    }
+
     @Test func theOldListOpens() throws {
         let list = try MothJSON.decode(BugList.self, from: MothJSON.encode([Samples.recording.bug]))
         #expect(list.bugs == [Samples.recording.bug] && list.isDueWhole(.now))

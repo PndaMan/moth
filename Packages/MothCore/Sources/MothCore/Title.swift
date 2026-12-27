@@ -36,7 +36,7 @@ public enum Title {
     }
 
     /// "Albums" and "album": the same start, and neither is a word like "the".
-    private static func alike(_ one: String, _ other: String) -> Bool {
+    static func alike(_ one: String, _ other: String) -> Bool {
         let one = Quote.letters(one), other = Quote.letters(other), start = min(4, one.count, other.count)
         return start >= 2 && !weak.contains(one) && !weak.contains(other) && one.prefix(start) == other.prefix(start)
             && abs(one.count - other.count) <= (start < 4 ? 1 : 4)

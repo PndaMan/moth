@@ -12,6 +12,12 @@ public struct BugList: Codable, Sendable {
     /// Changes up to here are in.
     private(set) var readTo: Date?
     private(set) var wholeAt: Date?
+    /// Names he gave that GitHub doesn't have yet. They show here all the same.
+    public private(set) var renamed: [Int: String] = [:]
+    /// Bugs he deleted while they were on their way. If GitHub turns out to have one, it goes there too.
+    private var deleted: Set<UUID> = []
+    /// Issues still to be closed for him.
+    public private(set) var leaving: Set<Int> = []
 
     public init(_ bugs: [Bug] = []) { self.bugs = bugs }
 
@@ -23,6 +29,9 @@ public struct BugList: Codable, Sendable {
         changed = try values.decodeIfPresent([Int: Date].self, forKey: .changed) ?? [:]
         readTo = try values.decodeIfPresent(Date.self, forKey: .readTo)
         wholeAt = try values.decodeIfPresent(Date.self, forKey: .wholeAt)
+        renamed = try values.decodeIfPresent([Int: String].self, forKey: .renamed) ?? [:]
+        deleted = try values.decodeIfPresent(Set<UUID>.self, forKey: .deleted) ?? []
+        leaving = try values.decodeIfPresent(Set<Int>.self, forKey: .leaving) ?? []
     }
 
     func isDueWhole(_ now: Date) -> Bool {
@@ -39,8 +48,33 @@ public struct BugList: Codable, Sendable {
         if let at { changed[number] = max(at, changed[number] ?? at) }
     }
 
+    /// He gave it another name. It counts from now on, whatever GitHub's list says until it has it.
+    public mutating func rename(_ number: Int, to title: String) {
+        renamed[number] = title
+        change(number) { ($0.title, $0.titleBy) = (title, .him) }
+    }
+
+    /// GitHub took the name, or refused it and the old one is back.
+    public mutating func settleName(_ number: Int, at: Date? = nil, back old: (title: String?, by: TitleSource?)? = nil) {
+        renamed[number] = nil
+        change(number, at: at) { if let old { ($0.title, $0.titleBy) = old } }
+    }
+
+    /// He deleted a recording that may be on GitHub in part, maybe without this phone knowing its number.
+    public mutating func drop(_ id: UUID, number: Int) {
+        deleted.insert(id)
+        guard number > 0 else { return }
+        bugs.removeAll { $0.id == number }
+        leaving.insert(number)
+    }
+
     /// A bug this phone just sent.
-    public mutating func add(_ bug: Bug) {
+    public mutating func add(_ bug: Bug, at: Date) {
+        changed[bug.id] = at
+        add(bug)
+    }
+
+    private mutating func add(_ bug: Bug) {
         bugs.removeAll { $0.id == bug.id }
         bugs.insert(bug, at: bugs.firstIndex { $0.id < bug.id } ?? bugs.endIndex)
     }
@@ -48,6 +82,8 @@ public struct BugList: Codable, Sendable {
     /// `at` keeps a list that GitHub answers a moment too late from bringing it back.
     public mutating func remove(_ number: Int, at: Date? = nil) {
         bugs.removeAll { $0.id == number }
+        leaving.remove(number)
+        renamed[number] = nil
         if let at { changed[number] = at }
     }
 
@@ -69,7 +105,9 @@ public struct BugList: Codable, Sendable {
                 changed[issue.number] = issue.updated_at
                 let old = self[issue.number]
                 guard var bug = issue.bug else { bugs.removeAll { $0.id == issue.number }; continue }
+                if deleted.contains(bug.localID) { leaving.insert(bug.id); continue }
                 bug.fix = old?.fix
+                if let title = renamed[bug.id] { (bug.title, bug.titleBy) = (title, .him) }
                 // An issue without Moth's line gets an ID here, and has to keep it.
                 if let old, IssueText.facts(in: issue.body ?? "") == nil { bug.localID = old.localID }
                 add(bug)
