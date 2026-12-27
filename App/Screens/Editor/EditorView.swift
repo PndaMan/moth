@@ -33,6 +33,8 @@ private struct EditorScreen: View {
     @State private var asking = false
     @State private var naming = false
     @State private var name = ""
+    @State private var titling = false
+    @State private var title = ""
     @State private var sends = 0
 
     var body: some View {
@@ -53,6 +55,12 @@ private struct EditorScreen: View {
         .onDisappear { editor.playback.close() }
         .sensoryFeedback(.success, trigger: sends)
         .sensoryFeedback(.impact(weight: .light), trigger: editor.edit.strokes.count + editor.edit.hides.count)
+        .titleLimit($title)
+        .alert("Title", isPresented: $titling) {
+            TextField("Title", text: $title)
+            Button("Cancel", role: .cancel) {}
+            Button("OK") { editor.title = title }
+        }
         .alert("App", isPresented: $naming) {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
@@ -138,6 +146,14 @@ private struct EditorScreen: View {
 
     private var appMenu: some View {
         Menu {
+            Button {
+                title = editor.title
+                titling = true
+            } label: {
+                Label("Title", systemImage: "pencil")
+                Text(verbatim: editor.title)
+            }
+            Divider()
             Picker("App", selection: Binding(get: { editor.app }, set: { editor.app = $0 })) {
                 ForEach(choices, id: \.self) { Text(verbatim: $0).tag($0) }
             }

@@ -16,11 +16,16 @@ struct BugPage: View {
     @State private var scrolled: CGFloat = 0
     @State private var look = 0
     @State private var working = false
+    /// The title is being typed.
+    @FocusState private var naming: Bool
+    @Environment(\.dismiss) private var dismiss
 
     /// Opens scrolled down. Only for pictures.
     private let atEnd: Bool
+    private let startNaming: Bool
 
-    init(bug: Bug, tab: BugTab = .voice, full: Bool = false, atEnd: Bool = false) {
+    init(bug: Bug, tab: BugTab = .voice, full: Bool = false, atEnd: Bool = false, naming: Bool = false) {
+        startNaming = naming
         self.bug = bug
         self.atEnd = atEnd
         _tab = State(initialValue: tab)
@@ -61,7 +66,7 @@ struct BugPage: View {
             }
             .ignoresSafeArea(edges: .top)
         }
-        .overlay(alignment: .bottom) { actions.opacity(full ? 0 : 1).allowsHitTesting(!full) }
+        .overlay(alignment: .bottom) { if !naming { actions.opacity(full ? 0 : 1).allowsHitTesting(!full) } }
         .foregroundStyle(.white)
         .background { Backdrop(image: picture?.image) }
         .navigationTitle("")
@@ -70,6 +75,7 @@ struct BugPage: View {
         .toolbarVisibility(full ? .hidden : .automatic, for: .navigationBar)
         .statusBarHidden(full)
         .task { await open() }
+        .task { if startNaming { naming = true } }
         .task(id: now.fix) { await findAfter() }
         .onDisappear {
             if case .ready(_, let playback) = load { playback.close() }
@@ -108,7 +114,8 @@ struct BugPage: View {
 
     private var page: some View {
         VStack(alignment: .leading, spacing: 24) {
-            FixWords(bug: now).padding(.horizontal, 20)
+            BugHead(bug: now, naming: $naming, play: said).padding(.horizontal, 20)
+            if let before { HappenedBefore(bug: before).padding(.horizontal, 20) }
             VStack(spacing: 4) {
                 TabStrip(tabs: BugTab.allCases, selection: $tab, title: { $0.title }, trouble: { trouble($0) })
                     .padding(.horizontal, 16)
@@ -125,6 +132,23 @@ struct BugPage: View {
                 }
             }
         }
+    }
+
+    /// Plays his words from where he says what broke. nil until the video is here.
+    private var said: (() -> Void)? {
+        guard case .ready(let recording, let playback) = load else { return nil }
+        let quote = recording.bug.quote
+        let start = Phrase.split(recording.words).first { quote.localizedCaseInsensitiveContains($0.text) }?.start ?? 0
+        return {
+            look += 1
+            playback.seek(to: max(0, start - 0.2))
+            playback.play()
+        }
+    }
+
+    /// The older bug with the same cause or in the same spot.
+    private var before: Bug? {
+        now.fix?.before.flatMap { number in model.store.bugs.first { $0.id == number } }
     }
 
     private func trouble(_ tab: BugTab) -> Bool {
@@ -146,7 +170,7 @@ struct BugPage: View {
                 HStack(spacing: 12) {
                     if now.state == .fixed {
                         Button("Still broken") { model.record(again: now) }.buttonStyle(.side)
-                        Button("Works") { act { if await model.works(now) { model.path = NavigationPath() } } }.buttonStyle(.main)
+                        Button("Works") { act { if await model.works(now) { dismiss() } } }.buttonStyle(.main)
                     } else {
                         Button("Try again") { act { await model.resend(now) } }.buttonStyle(.main)
                     }
@@ -197,26 +221,52 @@ struct BugPage: View {
     }
 }
 
-/// His words, and under them what changed. While it's still being fixed: what broke it, once that is known.
-struct FixWords: View {
+/// What broke, his own words for it, and what changed. The title is a field: tap it and type.
+private struct BugHead: View {
+    @Environment(MothModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var type
     var bug: Bug
-
-    private var answer: String? {
-        [bug.fix?.summary, bug.fix?.cause].compactMap(\.self).first { !$0.isEmpty }
-    }
+    var naming: FocusState<Bool>.Binding
+    var play: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .bottom, spacing: 14) {
-                Text(verbatim: bug.headline)
-                    .font(answer == nil ? .title2.weight(.bold) : .body)
-                    .foregroundStyle(answer == nil ? .white : .white.opacity(0.72))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityAddTraits(.isHeader)
-                AppIcon(app: bug.app, size: 44)
+        VStack(alignment: .leading, spacing: 18) {
+            let layout = type.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+            layout {
+                VStack(alignment: .leading, spacing: 5) {
+                    TitleField(bug: bug, naming: naming)
+                    Text(verbatim: [bug.place, bug.recordedAt.day].compactMap(\.self).joined(separator: " · "))
+                        .font(.subheadline)
+                        .foregroundStyle(Color.quiet)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                AppIcon(app: bug.app, size: 48)
             }
-            if let answer {
-                Text(verbatim: answer).font(.title2.weight(.bold))
+            if let spoken = bug.spoken {
+                HStack(spacing: 14) {
+                    Button { play?() } label: {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Color.limeInk)
+                            .frame(width: 44, height: 44)
+                            .background(Color.lime, in: .circle)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(PressStyle(scale: 0.92))
+                    .disabled(play == nil)
+                    .opacity(play == nil ? 0.4 : 1)
+                    .accessibilityLabel("Play your words")
+                    Text(verbatim: spoken).font(.body).foregroundStyle(.white.opacity(0.85)).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            if let summary = bug.fix?.summary, !summary.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "checkmark").font(.headline.weight(.heavy)).foregroundStyle(Color.lime).accessibilityLabel("Fixed")
+                    Text(verbatim: summary).font(.title3.weight(.semibold))
+                }
+            } else if let cause = bug.fix?.cause, !cause.isEmpty {
+                Text(verbatim: cause).font(.title3.weight(.semibold))
             }
             if bug.state == .draft {
                 Label("Not sent", systemImage: "exclamationmark.triangle.fill")
@@ -225,5 +275,70 @@ struct FixWords: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The title, changed right where it stands.
+private struct TitleField: View {
+    @Environment(MothModel.self) private var model
+    var bug: Bug
+    var naming: FocusState<Bool>.Binding
+    @State private var text = ""
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            TextField("Title", text: $text, axis: .vertical)
+                .font(.title2.weight(.bold))
+                .focused(naming)
+                .submitLabel(.done)
+                .titleLimit($text)
+                .accessibilityAddTraits(.isHeader)
+                // Return ends the typing. It never becomes a second line.
+                .onChange(of: text) { _, new in
+                    guard new.contains(where: \.isNewline) else { return }
+                    text = new.split(whereSeparator: \.isNewline).joined(separator: " ")
+                    naming.wrappedValue = false
+                }
+            if naming.wrappedValue {
+                Text(verbatim: "\(text.count)/\(Title.longest)").font(.footnote.monospacedDigit()).foregroundStyle(Color.quiet)
+            } else {
+                Button { naming.wrappedValue = true } label: {
+                    Image(systemName: "pencil").font(.body.weight(.semibold)).foregroundStyle(Color.quiet)
+                        .frame(width: 32, height: 32).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Rename")
+            }
+        }
+        .onChange(of: bug.headline, initial: true) { _, name in if !naming.wrappedValue { text = name } }
+        .onChange(of: naming.wrappedValue) { _, typing in
+            guard !typing else { return }
+            // Emptied means never mind.
+            if text.trimmed.isEmpty { text = bug.headline } else if text.trimmed != bug.headline { model.rename(bug, to: text) }
+        }
+    }
+}
+
+/// The same trouble, some time ago.
+private struct HappenedBefore: View {
+    var bug: Bug
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label {
+                Text("Happened before")
+            } icon: {
+                Image(systemName: "arrow.counterclockwise").foregroundStyle(.orange)
+            }
+            .font(.headline)
+            NavigationLink(value: Place.bug(bug)) {
+                BugRow(bug: bug, showsApp: false)
+                    .padding(.vertical, 10)
+                    .padding(.leading, 10)
+                    .padding(.trailing, 16)
+                    .glassCard(radius: 24)
+            }
+            .buttonStyle(PressStyle(scale: 0.98))
+        }
     }
 }

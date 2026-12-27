@@ -9,6 +9,8 @@ struct BugsView: View {
     @Namespace private var zoom
     /// Bugs on their way out after Works.
     @State private var working: Set<UUID> = []
+    /// How tall the row of bugs being fixed came out. Its titles decide that.
+    @State private var row: CGFloat = 190
 
     /// Whether the last problem is about the token, and not about the connection.
     private func needsToken(_ sentence: String) -> Bool {
@@ -27,12 +29,12 @@ struct BugsView: View {
                         .font(.largeTitle.weight(.heavy))
                         .frame(minHeight: 48)
                         .padding(.leading, 20)
-                        .padding(.trailing, 84)
+                        .padding(.trailing, 144)
                         .accessibilityAddTraits(.isHeader)
                     if let problem = model.services.problem() { trouble(problem) }
                     if !ready.isEmpty { check(space.size) }
                     if !fixing.isEmpty { inWork(space.size) }
-                    if !done.isEmpty { closed }
+                    if !done.isEmpty { closed(space.size) }
                 }
                 .padding(.top, 4)
                 .padding(.bottom, 100)
@@ -43,15 +45,10 @@ struct BugsView: View {
         }
         .overlay { if model.bugs.isEmpty { NoBugs() } }
         .overlay(alignment: .topTrailing) {
-            NavigationLink(value: Place.settings) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 18, weight: .semibold))
-                    .frame(width: 48, height: 48)
-                    .contentShape(.circle)
-                    .glassEffect(.regular.interactive(), in: .circle)
+            HStack(spacing: 10) {
+                if !model.bugs.isEmpty { corner("magnifyingglass", "Search", .search) }
+                corner("slider.horizontal.3", "Settings", .settings)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Settings")
             .padding(.trailing, 20)
             .padding(.top, 4)
         }
@@ -74,6 +71,18 @@ struct BugsView: View {
         }
         .task { await model.store.refresh() }
         .sensoryFeedback(.success, trigger: done.count) { $1 > $0 }
+    }
+
+    private func corner(_ symbol: String, _ label: LocalizedStringKey, _ place: Place) -> some View {
+        NavigationLink(value: place) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: 48, height: 48)
+                .contentShape(.circle)
+                .glassEffect(.regular.interactive(), in: .circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     /// GitHub didn't answer. The bugs below are the ones from last time.
@@ -100,21 +109,17 @@ struct BugsView: View {
 
     // MARK: Ready to check
 
-    /// How tall the first two rows are, so that the second one's words end above the Record button before he scrolls.
-    /// A small phone or large type has no room for that, and there the page simply scrolls.
-    private func heights(_ page: CGFloat) -> (card: CGFloat, tile: CGFloat) {
-        // The title, two headings and the gaps take 188, the button at the bottom and a little air 80.
-        let room = page - 188 - 80
-        guard type <= .xLarge, room >= 480 else { return (398, 204) }
-        let tile = min(204, max(180, room - 398))
-        return (min(398, room - tile), tile)
+    /// How tall a card to check is at least. A little less than it could be when that lets the second row end above the
+    /// Record button before he scrolls: the title, the headings and the gaps take 188, the button and some air 80.
+    private func card(_ page: CGFloat) -> CGFloat {
+        fixing.isEmpty || type.isAccessibilitySize ? 398 : min(398, max(300, page - 188 - 80 - row))
     }
 
     private func check(_ page: CGSize) -> some View {
         let width = page.width
         return Shelf(title: "Ready to check", count: ready.count, snaps: true) {
             ForEach(ready, id: \.localID) { bug in
-                CheckCard(bug: bug, height: heights(page.height).card, busy: working.contains(bug.localID)) {
+                CheckCard(bug: bug, height: card(page.height), busy: working.contains(bug.localID)) {
                     working.insert(bug.localID)
                     Task {
                         _ = await model.works(bug)
@@ -134,32 +139,36 @@ struct BugsView: View {
         let big = ready.isEmpty
         return Shelf(title: "Being fixed", count: fixing.count) {
             ForEach(fixing, id: \.localID) { bug in
-                tile(bug, size: big ? CGSize(width: 206, height: 276) : CGSize(width: 156, height: heights(page.height).tile),
+                tile(bug, size: big ? CGSize(width: 206, height: 276) : CGSize(width: 156, height: 176), page: page,
                      font: big ? .title3.weight(.bold) : .callout.weight(.bold), icon: big ? 42 : 32)
             }
-        }
+        } tall: { row = $0 }
     }
 
-    private var closed: some View {
-        Shelf(title: "Done", count: done.count) {
-            ForEach(done, id: \.localID) { bug in
-                tile(bug, size: CGSize(width: 124, height: 152), font: .footnote.weight(.bold), icon: 26)
+    /// The last few. The heading leads to all of them.
+    private func closed(_ page: CGSize) -> some View {
+        Shelf(title: "Done", count: done.count, more: .done) {
+            ForEach(done.prefix(8), id: \.localID) { bug in
+                tile(bug, size: CGSize(width: 140, height: 152), page: page, font: .subheadline.weight(.bold), icon: 26)
             }
         }
     }
 
-    private func tile(_ bug: Bug, size: CGSize, font: Font, icon: CGFloat) -> some View {
+    /// At the largest type sizes a tile gets nearly the whole width, or its words would break in half.
+    private func tile(_ bug: Bug, size: CGSize, page: CGSize, font: Font, icon: CGFloat) -> some View {
         Group {
             if bug.state == .draft {
                 // Never sent, so it can still be tidied: back to the editor.
-                Button { model.edit(bug) } label: { BugTile(bug: bug, font: font, icon: icon) }
+                Button { model.edit(bug) } label: { BugTile(bug: bug, height: size.height, font: font, icon: icon) }
                     .overlay(alignment: .top) { again(bug).padding(10) }
             } else {
-                NavigationLink(value: bug) { BugTile(bug: bug, font: font, icon: icon) }
+                NavigationLink(value: bug) { BugTile(bug: bug, height: size.height, font: font, icon: icon) }
             }
         }
         .buttonStyle(PressStyle())
-        .frame(width: size.width, height: size.height)
+        .frame(width: type.isAccessibilitySize ? page.width - 68 : type.isRoomy ? max(210, size.width) : size.width)
+        .frame(maxHeight: .infinity)
+        .bugMenu(bug)
         .matchedTransitionSource(id: bug.localID, in: zoom) { $0.clipShape(.rect(cornerRadius: 24, style: .continuous)) }
     }
 
@@ -183,28 +192,42 @@ struct BugsView: View {
     }
 }
 
-/// A heading, how many, and a row to swipe through.
+/// A heading, how many, and a row to swipe through. Everything in the row is as tall as the tallest.
 private struct Shelf<Content: View>: View {
     var title: LocalizedStringKey
     var count: Int
     var snaps = false
+    /// Where the heading leads, if there is more than the row shows.
+    var more: Place?
     @ViewBuilder var content: Content
+    var tall: (CGFloat) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Text(title)
-                Text(count, format: .number)
-                    .foregroundStyle(.white.opacity(0.55))
-                    .contentTransition(.numericText(value: Double(count)))
+            if let more {
+                NavigationLink(value: more) {
+                    HStack {
+                        heading
+                        Spacer(minLength: 12)
+                        Image(systemName: "chevron.right").font(.headline.weight(.bold)).foregroundStyle(.white.opacity(0.55))
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 20)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits([.isHeader, .isButton])
+            } else {
+                heading
+                    .padding(.horizontal, 20)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
             }
-            .font(.title2.weight(.bold))
-            .padding(.horizontal, 20)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 10) { content }.scrollTargetLayout(isEnabled: snaps)
+                HStack(alignment: .top, spacing: 10) { content }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .scrollTargetLayout(isEnabled: snaps)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall($0) }
             }
             .contentMargins(.horizontal, 20, for: .scrollContent)
             .scrollTargetBehavior(.viewAligned(limitBehavior: .automatic))
@@ -212,11 +235,22 @@ private struct Shelf<Content: View>: View {
             .scrollClipDisabled()
         }
     }
+
+    private var heading: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Text(title)
+            Text(count, format: .number)
+                .foregroundStyle(.white.opacity(0.55))
+                .contentTransition(.numericText(value: Double(count)))
+        }
+        .font(.title2.weight(.bold))
+    }
 }
 
-/// A fixed bug: the video, his words, and the only question left.
+/// A fixed bug: the video, its title, and the only question left.
 private struct CheckCard: View {
     @Environment(MothModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var type
     var bug: Bug
     var height: CGFloat
     var busy: Bool
@@ -224,28 +258,19 @@ private struct CheckCard: View {
 
     var body: some View {
         NavigationLink(value: bug) {
-            BugPicture(bug: bug, place: 0.31, moves: true)
-                .frame(height: height)
-                .overlay(alignment: .bottom) {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.8), location: 0.45),
-                                           .init(color: .black.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: height * 0.65)
-                }
-                .overlay(alignment: .bottom) {
-                    HStack(alignment: .bottom, spacing: 14) {
-                        Text(verbatim: bug.headline)
-                            .font(.title2.weight(.bold))
-                            .multilineTextAlignment(.leading)
-                            .lineLimit(4)
-                            .minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        AppIcon(app: bug.app, size: 50)
-                    }
+            VStack(spacing: 0) {
+                Spacer(minLength: 110)
+                words
                     .padding(.horizontal, 16)
+                    .padding(.top, 60)
+                    // Room for the two buttons, which lie on top.
                     .padding(.bottom, 86)
-                }
-                .clipShape(.rect(cornerRadius: 34, style: .continuous))
-                .contentShape(.rect(cornerRadius: 34, style: .continuous))
+                    .background { Shade(solid: 0.3) }
+            }
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: .infinity)
+            .background { BugPicture(bug: bug, place: 0.31, moves: true) }
+            .clipShape(.rect(cornerRadius: 34, style: .continuous))
+            .contentShape(.rect(cornerRadius: 34, style: .continuous))
         }
         .buttonStyle(PressStyle(scale: 0.99))
         .overlay(alignment: .bottom) {
@@ -255,9 +280,29 @@ private struct CheckCard: View {
             }
             .disabled(busy)
             .padding(16)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .bugMenu(bug)
         .accessibilityElement(children: .contain)
+    }
+
+    private var words: some View {
+        let layout = type.isRoomy
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 10)) : AnyLayout(HStackLayout(alignment: .bottom, spacing: 14))
+        return layout {
+            BugTitle(bug).font(.title2.weight(.bold))
+            AppIcon(app: bug.app, size: 50)
+        }
+    }
+}
+
+/// Darkens a picture under white words, however many lines they take.
+private struct Shade: View {
+    /// How far down it is dark enough to read on.
+    var solid: CGFloat
+    var body: some View {
+        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.78), location: solid),
+                               .init(color: .black.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)
     }
 }
 
@@ -293,35 +338,36 @@ struct PressStyle: ButtonStyle {
 private struct BugTile: View {
     @Environment(MothModel.self) private var model
     var bug: Bug
+    /// At least this tall. More when the title needs it.
+    var height: CGFloat
     var font: Font
     var icon: CGFloat
 
     var body: some View {
-        BugPicture(bug: bug)
-            .overlay {
-                LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: .black.opacity(0.8), location: 0.72),
-                                       .init(color: .black.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)
-            }
-            .overlay(alignment: .bottom) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    Text(verbatim: bug.headline)
-                        .font(font)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(5)
-                        .minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(spacing: 0) {
+            Spacer(minLength: 46)
+            // The title has the whole width, so ordinary long words fit on a line.
+            VStack(alignment: .leading, spacing: 7) {
+                BugTitle(bug).font(font)
+                HStack(spacing: 6) {
+                    Text(verbatim: bug.recordedAt.day).font(.caption.weight(.medium)).foregroundStyle(Color.quiet).lineLimit(1)
+                    Spacer(minLength: 0)
                     AppIcon(app: bug.app, size: icon)
                 }
-                .padding(11)
             }
-            .overlay(alignment: .topTrailing) { mark.padding(10) }
-            // The tile keeps its size, so its words can only grow so far. The page behind it grows all the way.
-            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            .clipShape(.rect(cornerRadius: 24, style: .continuous))
-            .contentShape(.rect(cornerRadius: 24, style: .continuous))
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(Text(verbatim: "\(bug.headline), \(bug.app)"))
-            .accessibilityValue(bug.state == .draft || bug.state == .sending ? Text(bug.state.title) : Text(verbatim: ""))
+            .padding(.horizontal, 11)
+            .padding(.top, 34)
+            .padding(.bottom, 11)
+            .background { Shade(solid: 0.32) }
+        }
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: .infinity)
+        .background { BugPicture(bug: bug, place: 0.26) }
+        .overlay(alignment: .topTrailing) { mark.padding(10) }
+        .clipShape(.rect(cornerRadius: 24, style: .continuous))
+        .contentShape(.rect(cornerRadius: 24, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: "\(bug.headline), \(bug.app)"))
+        .accessibilityValue(bug.state == .draft || bug.state == .sending ? Text(bug.state.title) : Text(verbatim: ""))
     }
 
     /// Only an upload on its way needs a sign.
