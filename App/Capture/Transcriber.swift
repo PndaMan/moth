@@ -14,19 +14,8 @@ enum Transcriber {
     static func words(in file: URL) async -> [Word]? {
         guard let (module, results) = await module(), let sound = try? AVAudioFile(forReading: file), sound.length > 0 else { return nil }
         let length = Double(sound.length) / sound.processingFormat.sampleRate
-        let work = Task { await write(file, module, results) }
-        // A missing model without a network must not keep the recording from him. The race isn't a task group, because
-        // that would wait for the loser too, and a download that's stuck doesn't always listen when it's cancelled.
-        return await withCheckedContinuation { continuation in
-            let answer = First(continuation)
-            Task { answer.give(await work.value) }
-            Task {
-                // This clock stands still while the phone sleeps, and so does the work.
-                try? await Task.sleep(for: .seconds(max(20, length)), clock: .suspending)
-                answer.give(nil)
-                work.cancel()
-            }
-        }
+        // A missing model without a network must not keep the recording from him.
+        return await Patience.answer(within: .seconds(max(20, length))) { await write(file, module, results) }
     }
 
     private static func write(_ file: URL, _ module: any SpeechModule, _ results: Texts) async -> [Word]? {
@@ -126,21 +115,5 @@ enum Transcriber {
                 result.append(word)
             }
         }
-    }
-}
-
-/// Takes the first answer and ignores the rest.
-private final class First: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<[Word]?, Never>?
-
-    init(_ continuation: CheckedContinuation<[Word]?, Never>) { self.continuation = continuation }
-
-    func give(_ words: [Word]?) {
-        let waiting = lock.withLock { () -> CheckedContinuation<[Word]?, Never>? in
-            defer { continuation = nil }
-            return continuation
-        }
-        waiting?.resume(returning: words)
     }
 }

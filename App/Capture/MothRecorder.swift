@@ -249,7 +249,7 @@ import UIKit
 
     /// Turns the pieces in a folder into a saved draft.
     nonisolated static func make(
-        folder: SessionFolder, told: [Told], again: Bug?, at: Date, info: Info, drafts: Drafts
+        folder: SessionFolder, told: [Told], again: Bug?, at: Date, info: Info, drafts: Drafts, titler: @escaping Titler.Write = Titler.phone
     ) async throws -> (Recording, URL) {
         var pieces = VoiceRecorder.pieces(in: folder.url)
         guard await BroadcastEngine.rescue(folder), let notes = ScreenNotes.read(folder) else { throw CocoaError(.fileReadNoSuchFile) }
@@ -300,20 +300,31 @@ import UIKit
 
         let quote = Quote.pick(from: words) ?? ""
         // Recorded again it's still the same bug, so it keeps its name.
-        let title = again?.title ?? Title.fallback(quote)
-        let bug = Bug(
+        let fallback = Title.fallback(quote), title = again?.title ?? fallback
+        var bug = Bug(
             app: again?.app ?? app, title: title, titleBy: again?.title == nil ? .phone : again?.titleBy, quote: quote,
             duration: line.duration, recordedAt: at, again: again.flatMap { $0.id > 0 ? $0.id : nil },
             place: Quote.place(words: words, events: events)
         )
-        let recording = Recording(bug: bug, words: words, events: events, info: info)
-        try drafts.make(bug.localID)
-        let video = drafts.video(bug.localID)
+        // The phone thinks of a better name while the film is put together. He doesn't wait for it.
+        let naming = again?.title == nil && !words.isEmpty ? Task { [app = bug.app] in await titler(words, quote, app) } : nil
+        let id = bug.localID, video = drafts.video(bug.localID)
+        var recording = Recording(bug: bug, words: words, events: events, info: info)
         do {
+            try drafts.make(id)
             try await Composer.join(folder: folder, notes: notes, line: line, to: video)
+            if let naming {
+                if let title = await Patience.answer(within: Titler.moment, { await naming.value }) {
+                    bug.title = title
+                    recording.bug = bug
+                }
+            }
             try drafts.save(recording)
+            // Too slow just now, but it may still come.
+            if let naming, recording.bug.title == fallback { Task { if let title = await naming.value { await drafts.name(id, title) } } }
         } catch {
-            drafts.remove(bug.localID)
+            naming?.cancel()
+            drafts.remove(id)
             throw error
         }
         return (recording, video)

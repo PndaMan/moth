@@ -6,29 +6,45 @@ import Testing
 @testable import MothCore
 
 /// A small GitHub in memory. Fails the calls it's told to.
-private actor FakeGitHub: Transport {
+actor FakeGitHub: Transport {
     struct Call: Sendable { var method, path: String; var body: String; var headers: [String: String] }
     var calls: [Call] = []
     var issues: [Int: [String: Any]] = [:]
-    var comments: [Int: [String]] = [:]
+    var comments: [(issue: Int, body: String, at: Int)] = []
+    /// Its clock, in seconds. Every change takes one.
+    var clock = 1000
+    func wait(_ seconds: Int) { clock += seconds }
+    static func date(_ clock: Int) -> String { Date(timeIntervalSince1970: 1_798_300_000 + Double(clock)).ISO8601Format() }
+    static var now: Date { Date(timeIntervalSince1970: 1_798_300_000) }
+    private func touch(_ issue: Int) { clock += 1; issues[issue]?["updated_at"] = Self.date(clock) }
+    /// A bug that's been there since before the test.
+    func old(_ number: Int, title: String, closed: Bool) {
+        clock += 1
+        let line = IssueText.line(.init(localID: UUID(), duration: 3, recordedAt: Self.now, quote: "He said \(number)", titleBy: .phone))!
+        issues[number] = ["number": number, "state": closed ? "closed" : "open", "title": title, "body": line + "\n\n> He said \(number)",
+                          "labels": [["name": "app:delune"], ["name": "sent"]], "created_at": Self.date(clock), "updated_at": Self.date(clock)]
+    }
+    /// How many things the last list held.
+    var answered = 0
+    func forget(_ issue: Int) { issues[issue] = nil }
     var releases: [String: (id: Int, assets: [(Int, String)])] = [:]
     var files: [Int: Data] = [:]
     var failures: [String: Int] = [:]
     var next = 41
 
     func fail(_ call: String, _ status: Int?) { failures[call] = status }
-    func comment(_ issue: Int, _ text: String) { comments[issue, default: []].append(text) }
-    func label(_ issue: Int, _ labels: [String]) { issues[issue]?["labels"] = labels.map { ["name": $0] } }
+    func comment(_ issue: Int, _ text: String) { touch(issue); comments.append((issue, text, clock)) }
+    func label(_ issue: Int, _ labels: [String]) { issues[issue]?["labels"] = labels.map { ["name": $0] }; touch(issue) }
     func labels(_ issue: Int) -> [String] { (issues[issue]?["labels"] as? [[String: String]] ?? []).compactMap { $0["name"] } }
     func body(_ issue: Int) -> String { issues[issue]?["body"] as? String ?? "" }
     func title(_ issue: Int) -> String { issues[issue]?["title"] as? String ?? "" }
-    func set(_ issue: Int, _ key: String, _ value: String) { issues[issue]?[key] = value }
+    func set(_ issue: Int, _ key: String, _ value: String) { issues[issue]?[key] = value; touch(issue) }
     func state(_ issue: Int) -> String { issues[issue]?["state"] as? String ?? "" }
     func file(_ name: String, tag: String) -> Data? { releases[tag]?.assets.first { $0.1 == name }.flatMap { files[$0.0] } }
     var pictures: [String: Data] = [:]
     func put(_ data: Data, at path: String) { pictures[path] = data }
     func count() -> Int { issues.count }
-    func said(_ issue: Int) -> [String] { comments[issue] ?? [] }
+    func said(_ issue: Int) -> [String] { comments.filter { $0.issue == issue }.map(\.body) }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try answer(request, request.httpBody ?? Data()) }
     func upload(_ request: URLRequest, file: URL) async throws -> (Data, HTTPURLResponse) { try answer(request, Data(contentsOf: file)) }
@@ -57,6 +73,15 @@ private actor FakeGitHub: Transport {
         }
         func change(_ number: Int) {
             for (key, value) in json { issues[number]?[key] = key == "labels" ? (value as! [String]).map { ["name": $0] } : value }
+            touch(number)
+        }
+        let query = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { $1 }
+        /// One page, like GitHub's lists: sorted, only since a moment, and never more than asked for.
+        func list(_ all: [[String: Any]]) -> [[String: Any]] {
+            let key = (query["sort"] ?? "created") + "_at", size = Int(query["per_page"] ?? "30")!, page = Int(query["page"] ?? "1")!
+            let found = all.filter { ($0["updated_at"] as! String) >= query["since"] ?? "" }.sorted { ($0[key] as! String) < ($1[key] as! String) }
+            defer { answered = found.count }
+            return Array((query["direction"] == "asc" ? found : found.reversed()).dropFirst(size * (page - 1)).prefix(size))
         }
         switch (method, parts.first, parts.count) {
         case ("GET", nil, _): return try reply(200, ["private": true])
@@ -65,14 +90,18 @@ private actor FakeGitHub: Transport {
             return try picture.map { try reply(200, $0) } ?? reply(404, [:])
         case ("POST", "issues", 1):
             next += 1
-            issues[next] = ["number": next, "state": "open", "created_at": "2026-12-26T19:00:00Z", "labels": []]
+            issues[next] = ["number": next, "state": "open", "created_at": Self.date(clock + 1), "labels": []]
             change(next)
             return try reply(201, issues[next]!)
-        case ("GET", "issues", 1): return try reply(200, issues.keys.sorted(by: >).map { issues[$0]! })
+        case ("GET", "issues", 1): return try reply(200, list(Array(issues.values)))
+        case ("GET", "issues", 2) where parts[1] == "comments":
+            return try reply(200, list(comments.map {
+                ["body": $0.body, "created_at": Self.date($0.at), "updated_at": Self.date($0.at),
+                 "issue_url": "https://api.github.com/repos/PndaMan/moth-bugs/issues/\($0.issue)"]
+            }))
         case ("GET", "issues", 2): return try reply(200, issues[Int(parts[1])!]!)
         case ("PATCH", "issues", 2): change(Int(parts[1])!); return try reply(200, issues[Int(parts[1])!]!)
-        case ("GET", "issues", 3): return try reply(200, (comments[Int(parts[1])!] ?? []).map { ["body": $0] })
-        case ("POST", "issues", 3): comments[Int(parts[1])!, default: []].append(json["body"] as! String); return try reply(201, ["id": 1])
+        case ("POST", "issues", 3): comment(Int(parts[1])!, json["body"] as! String); return try reply(201, ["id": 1])
         case ("POST", "releases", 1):
             let tag = json["tag_name"] as! String
             if releases[tag] != nil { return try reply(422, ["errors": [["code": "already_exists"]]]) }
@@ -95,6 +124,19 @@ private actor FakeGitHub: Transport {
     }
 }
 
+extension GitHub {
+    func number(_ recording: Recording, video: URL, mayExist: Bool = false, created: @Sendable (Int) async -> Void = { _ in }) async throws -> Int {
+        try await send(recording, video: video, mayExist: mayExist, created: created).number
+    }
+
+    /// Everything, read into an empty list.
+    @MainActor func bugs() async throws -> [MothCore.Bug] {
+        var list = BugList()
+        try await read(after: list) { list.take($0) }
+        return list.bugs
+    }
+}
+
 private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.append(n) } }
 
 @Suite struct GitHubTests {
@@ -108,7 +150,7 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
     private var draft: Recording { var r = Samples.recording; r.bug.id = 0; r.bug.state = .draft; return r }
 
     @Test func sendsAndReadsBack() async throws {
-        let number = try await github.send(draft, video: video())
+        let number = try await github.number(draft, video: video())
         #expect(await fake.labels(number) == ["app:delune", "sent"])
         let body = await fake.body(number)
         #expect(body.contains("releases/tag/bug-\(number)"))
@@ -134,7 +176,7 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
         let seen = Seen()
         // 42 is the issue, 43 its release.
         await fake.fail("POST /releases/43/assets", 502)
-        await #expect(throws: GitHubError.server(502)) { try await github.send(draft, video: video(), created: { await seen.add($0) }) }
+        await #expect(throws: GitHubError.server(502)) { try await github.number(draft, video: video(), created: { await seen.add($0) }) }
         #expect(await seen.numbers == [42])
         #expect(await fake.labels(42) == ["app:delune"], "Agents must not see it yet")
         #expect(try await github.bugs()[0].state == .sending)
@@ -142,8 +184,8 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
         await fake.fail("POST /releases/43/assets", nil)
         var again = draft
         again.bug.id = 42
-        #expect(try await github.send(again, video: video("one")) == 42)
-        #expect(try await github.send(again, video: video("two")) == 42)
+        #expect(try await github.number(again, video: video("one")) == 42)
+        #expect(try await github.number(again, video: video("two")) == 42)
         #expect(await fake.count() == 1)
         #expect(await fake.file("video.mp4", tag: "bug-42") == Data("two".utf8))
     }
@@ -151,30 +193,30 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
     /// GitHub made the issue, but its answer got lost on the way.
     @Test func findsTheIssueItMissed() async throws {
         await fake.fail("POST /releases", 500)
-        await #expect(throws: GitHubError.server(500)) { try await github.send(draft, video: video()) }
+        await #expect(throws: GitHubError.server(500)) { try await github.number(draft, video: video()) }
         await fake.fail("POST /releases", nil)
         let seen = Seen()
-        #expect(try await github.send(draft, video: video(), mayExist: true, created: { await seen.add($0) }) == 42)
+        #expect(try await github.number(draft, video: video(), mayExist: true, created: { await seen.add($0) }) == 42)
         #expect(await seen.numbers == [42])
         #expect(await fake.count() == 1)
         var other = draft
         other.bug.localID = UUID()
-        #expect(try await github.send(other, video: video(), mayExist: true) != 42)
+        #expect(try await github.number(other, video: video(), mayExist: true) != 42)
     }
 
     @Test func stillBroken() async throws {
-        let first = try await github.send(draft, video: video())
+        let first = try await github.number(draft, video: video())
         await fake.label(first, ["app:delune", "fixed"])
         var again = draft
         again.bug.again = first
-        let second = try await github.send(again, video: video())
+        let second = try await github.number(again, video: video())
         #expect(await fake.labels(first) == ["app:delune", "sent"])
         #expect(await fake.said(first) == ["Still broken. Recorded again as #\(second)."])
         #expect(try await github.bugs().first { $0.id == second }?.again == first)
     }
 
     @Test func fixesAndCloses() async throws {
-        let number = try await github.send(draft, video: video())
+        let number = try await github.number(draft, video: video())
         await fake.label(number, ["app:delune", "fixed"])
         await fake.comment(number, "Done.\n```moth-fix\n{\"summary\": \"The page now loads its songs again.\", \"pullRequest\": \"https://github.com/PndaMan/delune/pull/9\", \"build\": null}\n```\n")
         let bug = try await github.bugs()[0]
@@ -184,8 +226,16 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
         #expect(try await github.bugs()[0].state == .done)
     }
 
+    /// The agents' tool tests itself on the same file.
+    @Test func theIssueLooksLikeTheFixture() throws {
+        let body = IssueText.body(Samples.recording, release: URL(string: "https://github.com/PndaMan/moth-bugs/releases/tag/bug-7"))
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/issue.md")
+        if ProcessInfo.processInfo.environment["MOTH_WRITE_FIXTURE"] == "1" { try Data((body + "\n").utf8).write(to: file) }
+        #expect(try String(contentsOf: file, encoding: .utf8) == body + "\n")
+    }
+
     @Test func renames() async throws {
-        let number = try await github.send(draft, video: video())
+        let number = try await github.number(draft, video: video())
         await fake.set(number, "body", await fake.body(number) + "\n\nAn agent's line")
         try await github.rename(number, to: "Cover is gone", by: .him)
         let bug = try await github.bugs()[0]
@@ -197,7 +247,7 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
 
     /// Issues from before titles: the quote was the title.
     @Test func olderIssues() async throws {
-        let number = try await github.send(draft, video: video())
+        let number = try await github.number(draft, video: video())
         await fake.set(number, "title", "I tap the album and it’s just blank")
         await fake.set(number, "body", "<!-- moth {\"duration\":3,\"localID\":\"\(Samples.id(4))\",\"recordedAt\":\"2026-12-26T19:04:00Z\"} -->\n\n> I tap")
         var bug = try await github.bugs()[0]
@@ -210,7 +260,7 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
     @Test func nothingSaid() async throws {
         var silent = draft
         (silent.words, silent.bug.quote, silent.bug.title) = ([], "", nil)
-        let number = try await github.send(silent, video: video())
+        let number = try await github.number(silent, video: video())
         let shown = await fake.title(number)
         #expect(shown == "Untitled bug", "\(shown)")
         #expect(try await github.bugs()[0].title == nil)
@@ -218,7 +268,7 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
     }
 
     @Test func aDeletedBugStaysAway() async throws {
-        let number = try await github.send(draft, video: video())
+        let number = try await github.number(draft, video: video())
         try await github.dismiss(number)
         #expect(await fake.state(number) == "closed")
         #expect(try await github.bugs().isEmpty)
@@ -226,7 +276,7 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
 
     /// The link to an older bug comes later, and mustn't wipe the cause.
     @Test func notesAddUp() async throws {
-        let number = try await github.send(draft, video: video())
+        let number = try await github.number(draft, video: video())
         await fake.comment(number, "```moth-fix\n{\"cause\": \"The list came back empty.\", \"summary\": \"\"}\n```")
         await fake.comment(number, "```moth-fix\n{\"before\": 12, \"cause\": \"\", \"summary\": \"\", \"after\": null}\n```")
         #expect(try await github.bugs()[0].fix == Fix(summary: "", cause: "The list came back empty.", before: 12))
@@ -252,7 +302,7 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
         await fake.fail("GET /issues", 403)
         await #expect(throws: GitHubError.noAccess) { try await github.bugs() }
         await fake.fail("POST /releases", 422)
-        await #expect(throws: GitHubError.emptyRepository) { try await github.send(draft, video: video()) }
+        await #expect(throws: GitHubError.emptyRepository) { try await github.number(draft, video: video()) }
     }
 
     @Test func fixBlocks() {

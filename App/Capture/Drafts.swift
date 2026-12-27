@@ -17,11 +17,22 @@ struct Drafts: Sendable {
 
     func make(_ id: UUID) throws {
         try FileManager.default.createDirectory(at: folder(id), withIntermediateDirectories: true)
+        guardRoot()
+    }
+
+    private func guardRoot() {
         // Films are large, and may show anything: not in the backup.
         var root = root
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? root.setResourceValues(values)
+    }
+
+    /// Something about all bugs, beside the drafts.
+    func write(_ data: Data, as name: String) {
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        guardRoot()
+        try? data.write(to: root.appending(path: name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     func save(_ recording: Recording) throws {
@@ -33,6 +44,17 @@ struct Drafts: Sendable {
         guard let data = try? Data(contentsOf: json(id)), let recording = try? MothJSON.decode(Recording.self, from: data),
               FileManager.default.fileExists(atPath: video(id).path()) else { return nil }
         return recording
+    }
+
+    /// Tells the list that a recording got its title later.
+    static let named = Notification.Name("MothDraftNamed")
+
+    /// The phone's title came after the recording was saved. Too late if he wrote one or has sent it already.
+    @MainActor func name(_ id: UUID, _ title: String) {
+        guard var recording = load(id), recording.bug.titleBy != .him, recording.bug.title != title, !wantsSending(id) else { return }
+        (recording.bug.title, recording.bug.titleBy) = (title, .phone)
+        guard (try? save(recording)) != nil else { return }
+        NotificationCenter.default.post(name: Self.named, object: nil)
     }
 
     /// Newest first.
@@ -47,6 +69,11 @@ struct Drafts: Sendable {
     func setWantsSending(_ id: UUID, _ wants: Bool = true) {
         if wants { try? Data().write(to: mark(id)) } else { try? FileManager.default.removeItem(at: mark(id)) }
     }
+
+    /// Something of it may be on GitHub already, even if no answer ever came.
+    private func trace(_ id: UUID) -> URL { folder(id).appending(path: "tried") }
+    func hasTried(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: trace(id).path()) }
+    func setTried(_ id: UUID) { try? Data().write(to: trace(id)) }
 
     /// The edit that `export.mp4` holds, once it's whole.
     private func exported(_ id: UUID) -> URL { folder(id).appending(path: "export.json") }

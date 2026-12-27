@@ -48,4 +48,4 @@ Every key can be missing, null or empty, but at least one of `summary`, `cause` 
 
 ## The release
 
-`bug-<issue number>` holds `video.mp4` and `recording.json` (`Tests/MothCoreTests/Fixtures/recording.json` is an example). `recording.json` keeps the title the bug was sent with. The issue is the truth.
+`bug-<issue number>` holds `video.mp4` and `recording.json` (`Tests/MothCoreTests/Fixtures/recording.json` is an example). An issue made from that recording is beside it, in `Fixtures/issue.md`. `recording.json` keeps the title the bug was sent with. The issue is the truth.

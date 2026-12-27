@@ -66,41 +66,6 @@ public struct GitHub: Sendable {
         guard repository.isPrivate else { throw GitHubError.noAccess }
     }
 
-    /// Every bug, newest first, with what the agent said about the fixed ones.
-    public func bugs(limit: Int = 300) async throws -> [Bug] {
-        var bugs: [Bug] = []
-        for page in 1...max(1, (limit + 99) / 100) {
-            let data = try await call("GET", "/issues?state=all&sort=created&direction=desc&per_page=100&page=\(page)")
-            let issues = try decode([Issue].self, data)
-            bugs += issues.compactMap(\.bug)
-            if issues.count < 100 { break }
-        }
-        // What's done needs no comments any more, and there are ever more of those.
-        let waiting = bugs.indices.filter { [.sent, .fixing, .fixed].contains(bugs[$0].state) }
-        let fixes = try await withThrowingTaskGroup(of: (Int, Fix?).self) { group in
-            for index in waiting {
-                let number = bugs[index].id
-                group.addTask { (index, try await fix(for: number)) }
-            }
-            return try await group.reduce(into: [(Int, Fix?)]()) { $0.append($1) }
-        }
-        for (index, fix) in fixes { bugs[index].fix = fix }
-        return bugs
-    }
-
-    /// What agents wrote on this bug, put together.
-    public func fix(for number: Int) async throws -> Fix? {
-        var found: Fix?
-        for page in 1...5 {
-            let comments = try decode([Comment].self, await call("GET", "/issues/\(number)/comments?per_page=100&page=\(page)"))
-            for comment in comments {
-                if let newer = IssueText.fix(in: comment.body ?? "") { found = found?.adding(newer) ?? newer }
-            }
-            if comments.count < 100 { break }
-        }
-        return found
-    }
-
     /// The picture of the fixed screen, or nil if the fix has none.
     public func picture(of fix: Fix, to target: URL) async throws -> URL? {
         guard let path = fix.after, IssueText.isPicture(path) else { return nil }
@@ -130,7 +95,10 @@ public struct GitHub: Sendable {
 
     // MARK: Sending
 
-    /// Sends a bug and returns its issue number.
+    /// The issue a bug became, and when GitHub had all of it.
+    public struct Sent: Sendable { public var number: Int, at: Date }
+
+    /// Sends a bug.
     ///
     /// The issue comes first because its number names the release, but it only gets the label `sent` once the video
     /// is up, so no agent starts on half a bug. If something breaks on the way, call it again with the number
@@ -138,7 +106,7 @@ public struct GitHub: Sendable {
     /// issue without its answer getting here; `mayExist` looks for that one first.
     public func send(
         _ recording: Recording, video: URL, mayExist: Bool = false, created: @Sendable (Int) async -> Void = { _ in }
-    ) async throws -> Int {
+    ) async throws -> Sent {
         var recording = Sanitizer.recording(recording.edit.isEmpty ? recording : recording.burned())
         recording.bug.state = .sent
         let app = IssueText.label(for: recording.bug.app)
@@ -161,21 +129,26 @@ public struct GitHub: Sendable {
         try await upload(MothJSON.encode(recording), named: "recording.json", type: "application/json", to: release)
         try await upload(video, named: "video.mp4", type: "video/mp4", to: release)
 
-        _ = try await call("PATCH", "/issues/\(number)", [
+        let at = try await patch(number, [
             "title": IssueText.title(recording.bug), "body": IssueText.body(recording, release: release.html_url),
             "labels": [app, BugState.sent.rawValue],
         ])
         if let again = recording.bug.again { try await reopen(again, recordedAgainAs: number) }
-        return number
+        return Sent(number: number, at: at)
     }
 
     /// He checked it and it works.
-    public func close(_ number: Int) async throws {
-        _ = try await call("PATCH", "/issues/\(number)", ["state": "closed", "state_reason": "completed"])
+    @discardableResult public func close(_ number: Int) async throws -> Date {
+        try await patch(number, ["state": "closed", "state_reason": "completed"])
+    }
+
+    /// Changes an issue and says when GitHub did.
+    private func patch(_ number: Int, _ change: [String: Any]) async throws -> Date {
+        try decode(Issue.self, await call("PATCH", "/issues/\(number)", change)).updated_at
     }
 
     /// Gives a sent bug another title. Only the title and Moth's own hidden line change, so nothing an agent wrote is lost.
-    public func rename(_ number: Int, to title: String, by source: TitleSource) async throws {
+    @discardableResult public func rename(_ number: Int, to title: String, by source: TitleSource) async throws -> Date {
         let issue = try decode(Issue.self, await call("GET", "/issues/\(number)"))
         var change = ["title": title]
         if var facts = IssueText.facts(in: issue.body ?? "") {
@@ -184,12 +157,12 @@ public struct GitHub: Sendable {
             facts.titleBy = source
             change["body"] = IssueText.replacing(facts, in: issue.body ?? "")
         }
-        _ = try await call("PATCH", "/issues/\(number)", change)
+        return try await patch(number, change)
     }
 
     /// He doesn't want to see it any more. "Not planned" is what tells it from one that's done.
-    public func dismiss(_ number: Int) async throws {
-        _ = try await call("PATCH", "/issues/\(number)", ["state": "closed", "state_reason": "not_planned"])
+    @discardableResult public func dismiss(_ number: Int) async throws -> Date {
+        try await patch(number, ["state": "closed", "state_reason": "not_planned"])
     }
 
     /// Still broken: back to the start, and pointing at the new recording.
@@ -239,7 +212,7 @@ public struct GitHub: Sendable {
 
     private struct APIError: Error { var status: Int; var message: String }
 
-    private func call(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> Data {
+    func call(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> Data {
         var request = try request(method, "https://api.github.com/repos/\(owner)/\(repository)\(path)")
         if let body {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -297,7 +270,7 @@ public struct GitHub: Sendable {
         }
     }
 
-    private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+    func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         do { return try MothJSON.decode(type, from: data) } catch { throw GitHubError.unreadable }
     }
 }
@@ -314,6 +287,7 @@ struct Issue: Decodable, Sendable {
     var state_reason: String?
     var labels: [Label]
     var created_at: Date
+    var updated_at: Date
     var pull_request: Marker?
 
     /// nil for anything that isn't a bug from Moth, and for one he deleted.
@@ -327,7 +301,7 @@ struct Issue: Decodable, Sendable {
             else if names.contains("sent") { .sent }
             else { .sending }
         // The first bugs had no title: theirs is the quote.
-        let title = facts?.quote == nil || self.title == Title.none ? nil : Title.typed(self.title)
+        let title = facts?.quote == nil && facts?.titleBy == nil || self.title == Title.none ? nil : Title.typed(self.title)
         return Bug(
             id: number, localID: facts?.localID ?? UUID(), app: app, title: title, titleBy: facts?.titleBy,
             quote: facts?.quote ?? self.title, duration: facts?.duration ?? 0, recordedAt: facts?.recordedAt ?? created_at,
@@ -336,7 +310,12 @@ struct Issue: Decodable, Sendable {
     }
 }
 
-struct Comment: Decodable, Sendable { var body: String? }
+struct Comment: Decodable, Sendable {
+    var body: String?
+    var issue_url: String?
+
+    var issue: Int? { issue_url?.split(separator: "/").last.flatMap { Int($0) } }
+}
 
 struct Release: Decodable, Sendable {
     struct Asset: Decodable, Sendable { var id: Int; var name: String }

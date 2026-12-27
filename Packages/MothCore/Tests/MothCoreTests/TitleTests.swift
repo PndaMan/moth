@@ -44,6 +44,7 @@ import Testing
         ("Delune: album opens empty", "Album opens empty"),
         ("Low Tide Opens Empty", "Low Tide opens empty"),
         ("iPhone gets hot", "iPhone gets hot"),
+        ("Unable to help here", nil),
         ("Crash", nil),
         ("", nil),
         ("I'm sorry, but I can't help with that request.", nil),
@@ -53,7 +54,7 @@ import Testing
         ("Misinterpretation of synchronisation errors", nil),
     ] as [(String, String?)])
     func fromAModel(answer: String, title: String?) {
-        let said = "I open Low Tide and it's empty".split(separator: " ").map { Word(text: String($0), start: 0, end: 0) }
+        let said = "I open an album on my iPhone like Low Tide and it's empty".split(separator: " ").map { Word(text: String($0), start: 0, end: 0) }
         #expect(Title.checked(answer, app: "delune", said: said) == title)
     }
 
@@ -92,6 +93,14 @@ import Testing
         #expect(recording.burned().bug.title == "It’s just blank")
         recording.bug.title = "Album is blank"
         #expect(recording.burned().bug.title == "Album is blank")
+        recording.bug.title = "Song is missing"
+        #expect(recording.burned().bug.title == "It’s just blank", "He said songs, and that part is gone")
+        recording.edit = Edit(trim: 7.5...9)
+        #expect(recording.burned().bug.quote == "" && recording.burned().bug.title == nil && recording.burned().bug.name == Title.none)
+        recording.edit = Edit(trim: 0...8)
+        recording.events.append(Event(at: 11, kind: .screen, title: "Diary"))
+        recording.bug.place = "Diary"
+        #expect(recording.burned().bug.place == "Albums")
         (recording.bug.title, recording.bug.titleBy) = ("No songs here", .him)
         #expect(recording.burned().bug.title == "No songs here")
     }
@@ -102,5 +111,16 @@ import Testing
         let clean = Sanitizer.recording(recording)
         #expect(clean.bug.title?.contains("example.com") == false)
         #expect((clean.bug.title?.count ?? 0) <= Title.longest)
+
+        // The label is gone in the title, so only what he said shows that it's a secret.
+        let said = "I log in with password: hunter2zebra because login is broken"
+        recording.words = said.split(separator: " ").enumerated().map { Word(text: String($1), start: Double($0), end: Double($0) + 0.5) }
+        recording.bug.quote = said
+        for title in [Title.fallback(said), "Hunter2zebra login broken"] {
+            recording.bug.title = title
+            #expect(Sanitizer.recording(recording).bug.name.lowercased().contains("hunter2") == false)
+        }
+        recording.bug.title = "Log in with password"
+        #expect(Sanitizer.recording(recording).bug.title == "Log in with password")
     }
 }
