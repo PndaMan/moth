@@ -2,25 +2,38 @@ import Foundation
 
 /// Finds the sentence that says what broke.
 public enum Quote {
-    /// Longest quote, in characters. It's the title of a card and of an issue.
+    /// Longest quote, in characters.
     public static let longest = 90
 
-    public static func pick(from words: [Word]) -> String? {
-        let sentences = sentences(in: words)
-        guard !sentences.isEmpty else { return nil }
-        var best = sentences[0], bestScore = -Double.infinity
+    public static func pick(from words: [Word]) -> String? { find(in: words)?.text }
+
+    /// The quote, and when he had said it.
+    public static func find(in words: [Word]) -> (text: String, end: TimeInterval)? {
+        let sentences = timed(words)
+        guard var best = sentences.first else { return nil }
+        var bestScore = -Double.infinity
         for (index, sentence) in sentences.enumerated() {
-            let value = score(sentence) - Double(index) * 0.01
+            let value = score(sentence.text) - Double(index) * 0.01
             if value > bestScore { (best, bestScore) = (sentence, value) }
         }
-        return tidy(best)
+        return (tidy(best.text), best.end)
+    }
+
+    /// The app's screen he was on when he said what broke, or the last one if he said nothing.
+    public static func place(words: [Word], events: [Event]) -> String? {
+        let end = find(in: words)?.end ?? .infinity
+        let screen = events.filter { $0.kind == .screen && $0.at <= end }.max { $0.at < $1.at }
+        let name = screen.map { $0.title.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(60) } ?? ""
+        return name.isEmpty ? nil : String(name)
     }
 
     /// Splits at full stops and at pauses, since a transcript may have no punctuation.
-    static func sentences(in words: [Word], pause: TimeInterval = 0.9) -> [String] {
-        var result: [String] = [], current: [String] = [], last: TimeInterval?
+    static func sentences(in words: [Word]) -> [String] { timed(words).map(\.text) }
+
+    private static func timed(_ words: [Word], pause: TimeInterval = 0.9) -> [(text: String, end: TimeInterval)] {
+        var result: [(String, TimeInterval)] = [], current: [String] = [], last: TimeInterval?
         func close() {
-            if !current.isEmpty { result.append(current.joined(separator: " ")) }
+            if !current.isEmpty { result.append((current.joined(separator: " "), last ?? 0)) }
             current = []
         }
         for word in words {
@@ -43,6 +56,9 @@ public enum Quote {
     ]
     private static let mild: Set<String> = ["should", "but", "instead", "just", "supposed", "why", "expected", "no"]
     private static let filler: Set<String> = ["okay", "ok", "so", "um", "uh", "and", "right", "alright", "well", "hi", "hey", "yeah", "now", "like"]
+
+    static func isTrouble(_ word: String) -> Bool { broken.contains(letters(word)) }
+    static func isFiller(_ word: String) -> Bool { filler.contains(letters(word)) }
 
     private static func score(_ sentence: String) -> Double {
         let words = sentence.split(separator: " ").map { letters(String($0)) }

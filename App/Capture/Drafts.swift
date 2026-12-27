@@ -84,6 +84,10 @@ struct Films: Sendable {
         try? MothJSON.encode(recording).write(to: json(number), options: .atomic)
     }
 
+    func remove(_ number: Int) {
+        for file in [video(number), picture(number), json(number)] { try? FileManager.default.removeItem(at: file) }
+    }
+
     func clean(olderThan days: Int) {
         let limit = Date(timeIntervalSinceNow: -Double(days) * 86_400)
         let files = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []

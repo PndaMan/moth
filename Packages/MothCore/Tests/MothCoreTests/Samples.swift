@@ -12,8 +12,8 @@ enum Samples {
 
     static let recording = Recording(
         bug: Bug(
-            id: 7, localID: id(0), app: "delune", quote: "It’s just blank", duration: 14,
-            recordedAt: Date(timeIntervalSince1970: 1_798_311_840), state: .sent
+            id: 7, localID: id(0), app: "delune", title: "Album opens empty", titleBy: .phone, quote: "It’s just blank", duration: 14,
+            recordedAt: Date(timeIntervalSince1970: 1_798_311_840), state: .sent, place: "Albums"
         ),
         words: words,
         events: [

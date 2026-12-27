@@ -84,6 +84,13 @@ struct DemoError: LocalizedError {
         change(bug) { $0.state = .done }
     }
 
+    func rename(_ bug: Bug, to title: String) async throws {
+        guard let title = Title.typed(title) else { return }
+        change(bug) { ($0.title, $0.titleBy) = (title, .him) }
+    }
+
+    func delete(_ bug: Bug) async throws { remove(bug) }
+
     private func change(_ bug: Bug, _ edit: (inout Bug) -> Void) {
         guard let index = bugs.firstIndex(where: { $0.localID == bug.localID }) else { return }
         edit(&bugs[index])

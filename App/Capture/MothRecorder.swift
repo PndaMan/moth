@@ -298,9 +298,13 @@ import UIKit
         info.app = app
         if let source = there.first(where: { $0.app.name == app })?.app { (info.version, info.build) = (source.version, source.build) }
 
+        let quote = Quote.pick(from: words) ?? ""
+        // Recorded again it's still the same bug, so it keeps its name.
+        let title = again?.title ?? Title.fallback(quote)
         let bug = Bug(
-            app: again?.app ?? app, quote: Quote.pick(from: words) ?? "", duration: line.duration, recordedAt: at,
-            again: again.flatMap { $0.id > 0 ? $0.id : nil }
+            app: again?.app ?? app, title: title, titleBy: again?.title == nil ? .phone : again?.titleBy, quote: quote,
+            duration: line.duration, recordedAt: at, again: again.flatMap { $0.id > 0 ? $0.id : nil },
+            place: Quote.place(words: words, events: events)
         )
         let recording = Recording(bug: bug, words: words, events: events, info: info)
         try drafts.make(bug.localID)
