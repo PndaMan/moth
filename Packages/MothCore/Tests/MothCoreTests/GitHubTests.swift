@@ -226,6 +226,14 @@ private actor Seen { var numbers: [Int] = []; func add(_ n: Int) { numbers.appen
         #expect(try await github.bugs()[0].state == .done)
     }
 
+    /// The agents' tool tests itself on the same file.
+    @Test func theIssueLooksLikeTheFixture() throws {
+        let body = IssueText.body(Samples.recording, release: URL(string: "https://github.com/PndaMan/moth-bugs/releases/tag/bug-7"))
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/issue.md")
+        if ProcessInfo.processInfo.environment["MOTH_WRITE_FIXTURE"] == "1" { try Data((body + "\n").utf8).write(to: file) }
+        #expect(try String(contentsOf: file, encoding: .utf8) == body + "\n")
+    }
+
     @Test func renames() async throws {
         let number = try await github.number(draft, video: video())
         await fake.set(number, "body", await fake.body(number) + "\n\nAn agent's line")

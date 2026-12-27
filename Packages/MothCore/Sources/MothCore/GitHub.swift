@@ -301,7 +301,7 @@ struct Issue: Decodable, Sendable {
             else if names.contains("sent") { .sent }
             else { .sending }
         // The first bugs had no title: theirs is the quote.
-        let title = facts?.quote == nil || self.title == Title.none ? nil : Title.typed(self.title)
+        let title = facts?.quote == nil && facts?.titleBy == nil || self.title == Title.none ? nil : Title.typed(self.title)
         return Bug(
             id: number, localID: facts?.localID ?? UUID(), app: app, title: title, titleBy: facts?.titleBy,
             quote: facts?.quote ?? self.title, duration: facts?.duration ?? 0, recordedAt: facts?.recordedAt ?? created_at,
