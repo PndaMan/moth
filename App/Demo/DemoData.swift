@@ -103,8 +103,8 @@ enum Demo {
                     words: words((quote, 0.4, 2.4)), focus: focus)
     }
 
-    private static func answer(_ summary: String, build: String?, cause: String = "", after: String? = nil, pullRequest: String? = nil,
-                               before: Int? = nil) -> Fix {
+    private static func answer(_ summary: String, build: String?, cause: String = "", after: String? = nil, before: Int? = nil,
+                               pullRequest: String? = nil) -> Fix {
         var fix = Fix(summary: summary, pullRequest: pullRequest.flatMap(URL.init), build: build)
         fix.cause = cause
         fix.after = after
