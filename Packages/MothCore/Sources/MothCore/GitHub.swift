@@ -88,12 +88,14 @@ public struct GitHub: Sendable {
         return bugs
     }
 
-    /// The newest fix an agent wrote on this bug.
+    /// What agents wrote on this bug, put together.
     public func fix(for number: Int) async throws -> Fix? {
         var found: Fix?
         for page in 1...5 {
             let comments = try decode([Comment].self, await call("GET", "/issues/\(number)/comments?per_page=100&page=\(page)"))
-            for comment in comments { found = IssueText.fix(in: comment.body ?? "") ?? found }
+            for comment in comments {
+                if let newer = IssueText.fix(in: comment.body ?? "") { found = found?.adding(newer) ?? newer }
+            }
             if comments.count < 100 { break }
         }
         return found
@@ -170,6 +172,24 @@ public struct GitHub: Sendable {
     /// He checked it and it works.
     public func close(_ number: Int) async throws {
         _ = try await call("PATCH", "/issues/\(number)", ["state": "closed", "state_reason": "completed"])
+    }
+
+    /// Gives a sent bug another title. Only the title and Moth's own hidden line change, so nothing an agent wrote is lost.
+    public func rename(_ number: Int, to title: String, by source: TitleSource) async throws {
+        let issue = try decode(Issue.self, await call("GET", "/issues/\(number)"))
+        var change = ["title": title]
+        if var facts = IssueText.facts(in: issue.body ?? "") {
+            // An older issue kept the quote in its title.
+            facts.quote = facts.quote ?? issue.title
+            facts.titleBy = source
+            change["body"] = IssueText.replacing(facts, in: issue.body ?? "")
+        }
+        _ = try await call("PATCH", "/issues/\(number)", change)
+    }
+
+    /// He doesn't want to see it any more. "Not planned" is what tells it from one that's done.
+    public func dismiss(_ number: Int) async throws {
+        _ = try await call("PATCH", "/issues/\(number)", ["state": "closed", "state_reason": "not_planned"])
     }
 
     /// Still broken: back to the start, and pointing at the new recording.
@@ -291,13 +311,14 @@ struct Issue: Decodable, Sendable {
     var title: String
     var body: String?
     var state: String
+    var state_reason: String?
     var labels: [Label]
     var created_at: Date
     var pull_request: Marker?
 
-    /// nil for anything that isn't a bug from Moth.
+    /// nil for anything that isn't a bug from Moth, and for one he deleted.
     var bug: Bug? {
-        guard pull_request == nil, let app = labels.lazy.compactMap({ IssueText.app(from: $0.name) }).first else { return nil }
+        guard pull_request == nil, !(state == "closed" && state_reason == "not_planned"), let app = labels.lazy.compactMap({ IssueText.app(from: $0.name) }).first else { return nil }
         let names = Set(labels.map(\.name))
         let facts = IssueText.facts(in: body ?? "")
         let state: BugState = if self.state == "closed" { .done }
@@ -305,9 +326,12 @@ struct Issue: Decodable, Sendable {
             else if names.contains("fixing") { .fixing }
             else if names.contains("sent") { .sent }
             else { .sending }
+        // The first bugs had no title: theirs is the quote.
+        let title = facts?.quote == nil || self.title == Title.none ? nil : Title.typed(self.title)
         return Bug(
-            id: number, localID: facts?.localID ?? UUID(), app: app, quote: title, duration: facts?.duration ?? 0,
-            recordedAt: facts?.recordedAt ?? created_at, state: state, again: facts?.again
+            id: number, localID: facts?.localID ?? UUID(), app: app, title: title, titleBy: facts?.titleBy,
+            quote: facts?.quote ?? self.title, duration: facts?.duration ?? 0, recordedAt: facts?.recordedAt ?? created_at,
+            state: state, again: facts?.again, place: facts?.place
         )
     }
 }
@@ -330,6 +354,27 @@ public enum IssueText {
         var duration: TimeInterval
         var recordedAt: Date
         var again: Int?
+        var quote: String?
+        var titleBy: TitleSource?
+        var place: String?
+    }
+
+    /// The hidden line. Recorded text in it can't end the comment, and GitHub finds no name or number to link in it.
+    static func line(_ facts: Facts) -> String? {
+        guard let data = try? MothJSON.encode(facts, pretty: false) else { return nil }
+        var json = ""
+        for character in String(decoding: data, as: UTF8.self).unicodeScalars {
+            switch character {
+            case "<", ">", "@", "#", "&", "[": json += "\\u00" + String(character.value, radix: 16)
+            default: json.unicodeScalars.append(character)
+            }
+        }
+        return "<!-- moth \(json) -->"
+    }
+
+    static func replacing(_ facts: Facts, in body: String) -> String {
+        guard body.hasPrefix("<!-- moth "), let end = body.range(of: " -->"), let line = line(facts) else { return body }
+        return line + body[end.upperBound...]
     }
 
     public static func label(for app: String) -> String {
@@ -342,23 +387,21 @@ public enum IssueText {
         label.hasPrefix("app:") && label.count > 4 ? String(label.dropFirst(4)) : nil
     }
 
-    static func title(_ bug: Bug) -> String {
-        let line = bug.quote.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        return line.isEmpty ? "A bug in \(bug.app)" : String(line.prefix(200))
-    }
+    static func title(_ bug: Bug) -> String { Title.typed(bug.name) ?? Title.none }
 
     static func body(_ recording: Recording, release: URL?) -> String {
         let bug = recording.bug, info = recording.info
-        let facts = Facts(localID: bug.localID, duration: bug.duration, recordedAt: bug.recordedAt, again: bug.again)
+        let facts = Facts(
+            localID: bug.localID, duration: bug.duration, recordedAt: bug.recordedAt, again: bug.again,
+            quote: bug.quote, titleBy: bug.titleBy ?? .phone, place: bug.place
+        )
         var parts: [String] = []
-        if let data = try? MothJSON.encode(facts, pretty: false) {
-            parts.append("<!-- moth \(String(decoding: data, as: UTF8.self)) -->")
-        }
-        parts.append("> " + inert(title(bug)))
+        if let line = line(facts) { parts.append(line) }
+        if !bug.quote.isEmpty { parts.append("> " + inert(bug.quote)) }
         let version = info.build.isEmpty ? info.version : "\(info.version) (\(info.build))"
         let rows = [
             ("App", [info.app.isEmpty ? bug.app : info.app, version].filter { !$0.isEmpty }.joined(separator: " ")),
-            ("Phone", [info.phone, info.os].filter { !$0.isEmpty }.joined(separator: ", ")),
+            ("Screen", bug.place ?? ""), ("Phone", [info.phone, info.os].filter { !$0.isEmpty }.joined(separator: ", ")),
             ("Connection", info.connection), ("Battery", info.battery), ("Length", "\(Int(bug.duration.rounded())) s"),
         ]
         parts.append(rows.filter { !$0.1.isEmpty }.map { "- \($0.0): \(inert($0.1))" }.joined(separator: "\n"))
@@ -446,7 +489,7 @@ public enum IssueText {
 
     /// Reads the last ```` ```moth-fix ```` block in a comment.
     public static func fix(in comment: String) -> Fix? {
-        struct Loose: Decodable { var summary, cause, after, pullRequest, build: String? }
+        struct Loose: Decodable { var summary, cause, after, pullRequest, build: String?; var before: Int? }
         var result: Fix?, block: [Substring]?
         for line in comment.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -456,10 +499,11 @@ public enum IssueText {
                     if let loose = try? JSONDecoder().decode(Loose.self, from: json) {
                         let summary = sentence(loose.summary), cause = sentence(loose.cause)
                         let link = loose.pullRequest.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" && $0.host() == "github.com" ? $0 : nil }
-                        if !summary.isEmpty || !cause.isEmpty {
+                        let before = loose.before.flatMap { $0 > 0 ? $0 : nil }
+                        if !summary.isEmpty || !cause.isEmpty || before != nil {
                             result = Fix(
                                 summary: summary, cause: cause, after: loose.after.flatMap { isPicture($0) ? $0 : nil },
-                                pullRequest: link, build: loose.build
+                                pullRequest: link, build: loose.build, before: before
                             )
                         }
                     }

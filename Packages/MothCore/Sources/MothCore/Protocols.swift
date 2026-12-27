@@ -8,6 +8,10 @@ import Observation
     func recording(for bug: Bug) async throws -> (Recording, URL)
     func send(_ recording: Recording, video: URL) async throws
     func works(_ bug: Bug) async throws
+    /// Before and after sending. The new title shows at once, and the old one comes back if this throws.
+    func rename(_ bug: Bug, to title: String) async throws
+    /// Takes a bug off the list for good. A sent one is closed on GitHub, where it stays.
+    func delete(_ bug: Bug) async throws
 }
 
 public enum RecorderPhase: Sendable, Hashable {
