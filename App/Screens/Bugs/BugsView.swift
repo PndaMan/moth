@@ -259,7 +259,8 @@ private struct CheckCard: View {
     var body: some View {
         NavigationLink(value: bug) {
             VStack(spacing: 0) {
-                Spacer(minLength: 110)
+                // On a short iPhone the picture gives way, so the row below still shows its titles.
+                Spacer(minLength: height < 300 ? 40 : 110)
                 words
                     .padding(.horizontal, 16)
                     .padding(.top, 60)
