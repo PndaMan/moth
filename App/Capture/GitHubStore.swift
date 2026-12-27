@@ -82,9 +82,13 @@ import UIKit
 
     func recording(for bug: Bug) async throws -> (Recording, URL) {
         if let draft = drafts.load(bug.localID), bug.state == .draft || bug.state == .sending { return (draft, drafts.video(bug.localID)) }
-        if let saved = films.load(bug.id) { return (saved, films.video(bug.id)) }
-        let recording = try await github.recording(for: bug.id, video: films.video(bug.id))
-        films.save(recording, number: bug.id)
+        var recording: Recording
+        if let saved = films.load(bug.id) { recording = saved } else {
+            recording = try await github.recording(for: bug.id, video: films.video(bug.id))
+            films.save(recording, number: bug.id)
+        }
+        // The file keeps the name it was sent with.
+        (recording.bug.title, recording.bug.titleBy) = (bug.title, bug.titleBy)
         return (recording, films.video(bug.id))
     }
 
@@ -100,7 +104,10 @@ import UIKit
             mayExist = true
         }
         var draft = recording
-        draft.bug.id = max(draft.bug.id, drafts.load(id)?.bug.id ?? 0)
+        let saved = drafts.load(id)?.bug
+        draft.bug.id = max(draft.bug.id, saved?.id ?? 0)
+        // The editor may hold an older name than the one he or the phone gave it since.
+        if draft.bug.titleBy != .him, let saved, saved.title != nil { (draft.bug.title, draft.bug.titleBy) = (saved.title, saved.titleBy) }
         draft.bug.state = .draft
         if video.standardizedFileURL != drafts.video(id).standardizedFileURL {
             try drafts.make(id)
@@ -167,7 +174,7 @@ import UIKit
         // He sends it and puts the phone away.
         let background = BackgroundTime()
         defer { background.end() }
-        let film = drafts.export(id), drafts = drafts, saved = draft
+        let film = drafts.export(id), drafts = drafts
         if !drafts.isExported(id, as: draft.edit) {
             drafts.setExported(id, as: nil)
             try await Exporter.export(drafts.video(id), edit: draft.edit, to: film) { [weak self] done in
@@ -178,13 +185,20 @@ import UIKit
         progress[id] = 0.6
         try Task.checkCancellation()
         let number = try await github.send(draft, video: film, mayExist: mayExist) { number in
-            var copy = saved
-            copy.bug.id = number
-            try? drafts.save(copy)
+            await MainActor.run {
+                guard var copy = drafts.load(id) else { return }
+                copy.bug.id = number
+                try? drafts.save(copy)
+            }
         }
         progress[id] = 1
 
         var sent = Sanitizer.recording(draft.burned())
+        // He gave it another name while it was on its way.
+        if let now = drafts.load(id)?.bug, now.titleBy == .him, let title = now.title, title != draft.bug.title {
+            (sent.bug.title, sent.bug.titleBy) = (title, .him)
+            try await github.rename(number, to: title, by: .him)
+        }
         sent.bug.id = number
         sent.bug.state = .sent
         try? FileManager.default.removeItem(at: films.video(number))
@@ -207,6 +221,53 @@ import UIKit
             try await github.close(number)
             remote[index].state = .done
             older = remote[index].again
+        }
+        show()
+    }
+
+    func rename(_ bug: Bug, to title: String) async throws {
+        guard let title = Title.typed(title) else { return }
+        if var draft = drafts.load(bug.localID) {
+            (draft.bug.title, draft.bug.titleBy) = (title, .him)
+            try drafts.save(draft)
+            return show()
+        }
+        guard let old = remote.first(where: { $0.localID == bug.localID }), old.title != title || old.titleBy != .him else { return }
+        name(old.id, title, .him)
+        do {
+            // The list has the number: `bug` may be from before it was sent.
+            try await github.rename(old.id, to: title, by: .him)
+        } catch {
+            name(old.id, old.title, old.titleBy)
+            throw error
+        }
+    }
+
+    private func name(_ number: Int, _ title: String?, _ source: TitleSource?) {
+        guard let index = remote.firstIndex(where: { $0.id == number }) else { return }
+        (remote[index].title, remote[index].titleBy) = (title, source)
+        show()
+    }
+
+    func delete(_ bug: Bug) async throws {
+        if let draft = drafts.load(bug.localID) {
+            sending[bug.localID]?.work.cancel()
+            _ = await sending[bug.localID]?.work.result
+            // It may have half arrived, or got through just before the cancel.
+            let number = max(draft.bug.id, remote.first { $0.localID == bug.localID }?.id ?? 0, drafts.load(bug.localID)?.bug.id ?? 0)
+            if number > 0 { try await github.dismiss(number) }
+            drafts.remove(bug.localID)
+            failed[bug.localID] = nil
+            remote.removeAll { $0.localID == bug.localID }
+        } else if bug.id > 0 {
+            // The recordings before this one are the same bug, and would turn up in its place.
+            var chain = [bug.id]
+            while let older = remote.first(where: { $0.id == chain[0] })?.again, !chain.contains(older) { chain.insert(older, at: 0) }
+            for number in chain {
+                try await github.dismiss(number)
+                remote.removeAll { $0.id == number }
+                films.remove(number)
+            }
         }
         show()
     }

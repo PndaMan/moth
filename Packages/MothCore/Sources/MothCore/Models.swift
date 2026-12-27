@@ -7,7 +7,11 @@ public struct Bug: Identifiable, Codable, Sendable, Hashable {
     public var localID: UUID
     /// "delune"
     public var app: String
-    /// The sentence that says what broke.
+    /// A few words that name it, `Title.longest` at most. Show `name`, which is never empty.
+    public var title: String?
+    /// nil only when there is no title.
+    public var titleBy: TitleSource?
+    /// The sentence that says what broke, in his words.
     public var quote: String
     public var duration: TimeInterval
     public var recordedAt: Date
@@ -15,20 +19,25 @@ public struct Bug: Identifiable, Codable, Sendable, Hashable {
     public var fix: Fix?
     /// The issue this one records again, after Still broken.
     public var again: Int?
+    /// The app's screen it broke on. Only his own apps tell.
+    public var place: String?
 
     public init(
-        id: Int = 0, localID: UUID = UUID(), app: String, quote: String, duration: TimeInterval,
-        recordedAt: Date, state: BugState = .draft, fix: Fix? = nil, again: Int? = nil
+        id: Int = 0, localID: UUID = UUID(), app: String, title: String? = nil, titleBy: TitleSource? = nil, quote: String,
+        duration: TimeInterval, recordedAt: Date, state: BugState = .draft, fix: Fix? = nil, again: Int? = nil, place: String? = nil
     ) {
         self.id = id
         self.localID = localID
         self.app = app
+        self.title = title
+        self.titleBy = title == nil ? nil : titleBy ?? .phone
         self.quote = quote
         self.duration = duration
         self.recordedAt = recordedAt
         self.state = state
         self.fix = fix
         self.again = again
+        self.place = place
     }
 }
 
@@ -46,13 +55,26 @@ public struct Fix: Codable, Sendable, Hashable {
     public var after: String?
     public var pullRequest: URL?
     public var build: String?
+    /// An older bug with the same cause or on the same spot. Can come alone too.
+    public var before: Int?
 
-    public init(summary: String, cause: String = "", after: String? = nil, pullRequest: URL? = nil, build: String? = nil) {
+    public init(
+        summary: String, cause: String = "", after: String? = nil, pullRequest: URL? = nil, build: String? = nil, before: Int? = nil
+    ) {
         self.summary = summary
         self.cause = cause
         self.after = after
         self.pullRequest = pullRequest
         self.build = build
+        self.before = before
+    }
+
+    /// Agents write several notes on one bug, and each only says what's new.
+    public func adding(_ newer: Fix) -> Fix {
+        Fix(
+            summary: newer.summary.isEmpty ? summary : newer.summary, cause: newer.cause.isEmpty ? cause : newer.cause,
+            after: newer.after ?? after, pullRequest: newer.pullRequest ?? pullRequest, build: newer.build ?? build, before: newer.before ?? before
+        )
     }
 
     /// Lists saved before `cause` existed still open.
@@ -63,6 +85,7 @@ public struct Fix: Codable, Sendable, Hashable {
         after = try values.decodeIfPresent(String.self, forKey: .after)
         pullRequest = try values.decodeIfPresent(URL.self, forKey: .pullRequest)
         build = try values.decodeIfPresent(String.self, forKey: .build)
+        before = try values.decodeIfPresent(Int.self, forKey: .before)
     }
 }
 

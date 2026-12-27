@@ -97,6 +97,41 @@ private actor YesGitHub: Transport {
         #expect(await github.uploads.isEmpty)
     }
 
+    /// His name for it holds while it waits, against an editor that still has the old one, and on GitHub.
+    @Test func hisTitleStays() async throws {
+        let folder = try Film.folder(), drafts = Drafts(root: Film.file("drafts")), github = YesGitHub()
+        _ = try await Film.screen(in: folder, seconds: 1)
+        let (recording, video) = try await MothRecorder.make(folder: folder, told: [], again: nil, at: .now, info: Info(), drafts: drafts)
+        #expect(recording.bug.title == nil && recording.bug.name == Title.none)
+        let store = GitHubStore(drafts: drafts, films: Films(root: Film.file("films")), transport: github, token: "t")
+        try await store.rename(recording.bug, to: "  Album opens empty ")
+        #expect(store.bugs[0].name == "Album opens empty" && store.bugs[0].titleBy == .him)
+        try await store.send(recording, video: video)
+        #expect(store.bugs[0].state == .sent && store.bugs[0].name == "Album opens empty" && store.bugs[0].titleBy == .him)
+
+        try await store.rename(recording.bug, to: "Cover is gone")
+        #expect(store.bugs[0].name == "Cover is gone")
+        try await store.rename(store.bugs[0], to: "  ")
+        #expect(store.bugs[0].name == "Cover is gone")
+        await github.set(down: true)
+        await #expect(throws: URLError.self) { try await store.rename(store.bugs[0], to: "Something else") }
+        #expect(store.bugs[0].name == "Cover is gone")
+        await #expect(throws: URLError.self) { try await store.delete(store.bugs[0]) }
+        #expect(store.bugs.count == 1)
+        await github.set(down: false)
+        try await store.delete(store.bugs[0])
+        #expect(store.bugs.isEmpty)
+    }
+
+    /// Recorded again after Still broken, it's the same bug.
+    @Test func recordedAgainKeepsItsName() async throws {
+        let folder = try Film.folder()
+        _ = try await Film.screen(in: folder, seconds: 1)
+        let old = MothCore.Bug(id: 12, app: "delune", title: "Album opens empty", titleBy: .him, quote: "x", duration: 1, recordedAt: .now, state: .fixed)
+        let bug = try await MothRecorder.make(folder: folder, told: [], again: old, at: .now, info: Info(), drafts: Drafts(root: Film.file("drafts"))).0.bug
+        #expect(bug.title == "Album opens empty" && bug.titleBy == .him && bug.again == 12)
+    }
+
     @Test func needsAToken() async throws {
         let folder = try Film.folder(), drafts = Drafts(root: Film.file("drafts"))
         _ = try await Film.screen(in: folder, seconds: 1)

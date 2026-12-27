@@ -62,6 +62,14 @@ extension Recording {
         if copy.words != words, !words.isEmpty, let quote = Quote.pick(from: copy.words), !copy.spoke(bug.quote) {
             copy.bug.quote = quote
         }
+        // What he cut away can't stay behind in a name the phone made from it.
+        if copy.words != words, let title = bug.title, bug.titleBy == .phone {
+            let left = Set(copy.words.map { Quote.letters($0.text) }), cut = Set(words.map { Quote.letters($0.text) }).subtracting(left)
+            if title.split(separator: " ").contains(where: { cut.contains(Quote.letters(String($0))) }) {
+                copy.bug.title = Title.fallback(copy.bug.quote)
+                if copy.bug.title == nil { copy.bug.titleBy = nil }
+            }
+        }
         if !edit.strokes.isEmpty {
             // A line from before the cut shows from the first moment that's left.
             copy.drawnAt = edit.strokes.filter { !$0.points.isEmpty && $0.from < kept.upperBound }

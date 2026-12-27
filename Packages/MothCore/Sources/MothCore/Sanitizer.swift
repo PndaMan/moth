@@ -356,6 +356,9 @@ public enum Sanitizer {
     public static func recording(_ recording: Recording) -> Recording {
         var clean = recording
         clean.bug.quote = text(recording.bug.quote)
+        clean.bug.title = recording.bug.title.flatMap { Title.typed(text($0)) }
+        clean.bug.titleBy = clean.bug.title == nil ? nil : recording.bug.titleBy
+        clean.bug.place = recording.bug.place.map { String(text($0).prefix(60)) }
         clean.bug.app = text(recording.bug.app)
         clean.events = recording.events.map(event)
         clean.words = recording.words.map { Word(text: text($0.text), start: $0.start, end: $0.end) }

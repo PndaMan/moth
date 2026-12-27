@@ -4,9 +4,12 @@
     "duration" : 14,
     "id" : 7,
     "localID" : "00000000-0000-4000-8000-000000000000",
+    "place" : "Albums",
     "quote" : "It’s just blank",
     "recordedAt" : "2026-12-26T19:04:00Z",
-    "state" : "sent"
+    "state" : "sent",
+    "title" : "Album opens empty",
+    "titleBy" : "phone"
   },
   "drawnAt" : [
     5.4
