@@ -96,7 +96,7 @@ import Testing
     }
     /// 15 December 2026, noon in London.
     private let now = Date(timeIntervalSince1970: 1_797_336_000)
-    private var some: [MothCore.Bug] {
+    private var few: [MothCore.Bug] {
         [past(1, "delune", "Lyrics run ahead", days: 200, place: "Player", fix: "Lyrics follow the sound."),
          past(2, "delune", "Album opens empty", days: 1, .fixing, place: "Album"),
          past(3, "Shutta", "Vote counts twice", days: 20, place: "Player"),
@@ -104,17 +104,17 @@ import Testing
     }
 
     @Test func filterLeavesOutAndSorts() {
-        #expect(BugFilter().apply(to: some, now: now).map(\.id) == [2, 4, 3, 1])
-        #expect(BugFilter(oldestFirst: true).apply(to: some, now: now).map(\.id) == [1, 3, 4, 2])
-        #expect(BugFilter(apps: ["delune", "Shutta"]).apply(to: some, now: now).map(\.id) == [2, 3, 1])
-        #expect(BugFilter(show: .open).apply(to: some, now: now).map(\.id) == [2])
-        #expect(BugFilter(show: .done, when: .month).apply(to: some, now: now).map(\.id) == [4, 3])
+        #expect(BugFilter().apply(to: few, now: now).map(\.id) == [2, 4, 3, 1])
+        #expect(BugFilter(oldestFirst: true).apply(to: few, now: now).map(\.id) == [1, 3, 4, 2])
+        #expect(BugFilter(apps: ["delune", "Shutta"]).apply(to: few, now: now).map(\.id) == [2, 3, 1])
+        #expect(BugFilter(show: .open).apply(to: few, now: now).map(\.id) == [2])
+        #expect(BugFilter(show: .done, when: .month).apply(to: few, now: now).map(\.id) == [4, 3])
         // Two apps can both have a Player.
-        #expect(BugFilter(spots: [.init(app: "Shutta", place: "Player")]).apply(to: some, now: now).map(\.id) == [3])
+        #expect(BugFilter(spots: [.init(app: "Shutta", place: "Player")]).apply(to: few, now: now).map(\.id) == [3])
     }
 
     @Test func searchFindsEveryWordAnywhere() {
-        func find(_ text: String) -> [Int] { BugFilter().apply(to: some, finding: text, now: now).map(\.id) }
+        func find(_ text: String) -> [Int] { BugFilter().apply(to: few, finding: text, now: now).map(\.id) }
         #expect(find("delune lyrics") == [1])
         #expect(find("SOUND") == [1])
         #expect(find("player") == [3, 1])
@@ -129,11 +129,11 @@ import Testing
         #expect(filter.count == 2)
         filter.apps = ["delune"]
         #expect(filter.spots == [.init(app: "delune", place: "Album")])
-        #expect(filter.spots(in: some).map(\.place) == ["Album", "Player"])
+        #expect(filter.spots(in: few).map(\.place) == ["Album", "Player"])
     }
 
     @Test func openComesFirstThenMonths() {
-        let sections = BugSection.split(BugFilter().apply(to: some, now: now))
+        let sections = BugSection.split(BugFilter().apply(to: few, now: now))
         #expect(sections.map { $0.bugs.map(\.id) } == [[2], [4], [3], [1]])
         #expect(sections.first?.month == nil)
         #expect(Set(sections.map(\.id)).count == 4)
