@@ -106,4 +106,6 @@ import Testing
     func recording(for bug: MothCore.Bug) async throws -> (Recording, URL) { throw CancellationError() }
     func send(_ recording: Recording, video: URL) async throws {}
     func works(_ bug: MothCore.Bug) async throws {}
+    func rename(_ bug: MothCore.Bug, to title: String) async throws {}
+    func delete(_ bug: MothCore.Bug) async throws {}
 }
