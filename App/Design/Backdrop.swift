@@ -14,8 +14,13 @@ struct Backdrop: View {
                         .blur(radius: 50, opaque: true)
                         .saturation(1.4)
                         .brightness(-0.12)
-                        .opacity(0.62)
+                        .opacity(0.55)
                         .scaleEffect(1.25)
+                        // A glow at the top. Light pictures would otherwise lie right behind the words further down.
+                        .overlay {
+                            LinearGradient(stops: [.init(color: .clear, location: 0.05), .init(color: .black.opacity(0.88), location: 0.5)],
+                                           startPoint: .top, endPoint: .bottom)
+                        }
                         .transition(.opacity)
                 } else {
                     // Nothing recorded yet: a lamp somewhere above, which is where a moth goes.

@@ -177,6 +177,8 @@ struct BugPage: View {
                 }
             }
             .disabled(working)
+            // They stay in place over the page, so they stop growing before their words no longer fit.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .padding(.horizontal, 20)
             .padding(.top, 44)
             .padding(.bottom, 8)

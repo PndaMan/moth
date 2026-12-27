@@ -54,7 +54,7 @@ struct FilterSheet: View {
         }
         // Outside the stack, so it stays while a screen is being picked.
         .safeAreaBar(edge: .bottom) { show }
-        .presentationDetents(type.isAccessibilitySize ? [.large] : [.height(560), .large])
+        .presentationDetents(type.isAccessibilitySize ? [.large] : [.height(596), .large])
         .sensoryFeedback(.selection, trigger: filter)
         .tint(.white)
         .preferredColorScheme(.dark)
@@ -93,7 +93,7 @@ struct FilterSheet: View {
             ForEach(names, id: \.self) { app in
                 CheckRow(on: filter.apps.contains(app), count: count(app)) { toggle(app) } label: {
                     AppIcon(app: app, size: 44)
-                    Text(verbatim: app)
+                    Text(verbatim: app).lineLimit(1).minimumScaleFactor(0.5)
                 }
             }
         } else {
@@ -181,13 +181,15 @@ private struct CheckRow<Label: View>: View {
     var count: Int
     var tap: () -> Void
     @ViewBuilder var label: Label
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         Button(action: tap) {
             HStack(spacing: 14) {
+                // At the largest sizes the count goes, or the name would have no room.
                 label
                 Spacer(minLength: 0)
-                Text(count, format: .number).foregroundStyle(Color.quiet)
+                if type < .accessibility3 { Text(count, format: .number).foregroundStyle(Color.quiet) }
                 Image(systemName: "checkmark").fontWeight(.bold).opacity(on ? 1 : 0)
             }
             .foregroundStyle(.white)

@@ -20,12 +20,20 @@ struct AllBugsView: View {
     var body: some View {
         let found = filter.apply(to: model.bugs, finding: text)
         List {
+            if filter.count > 0 {
+                FilterChips(filter: $filter)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listSectionSeparator(.hidden)
+            }
             ForEach(BugSection.split(found)) { section in
                 Section {
                     ForEach(section.bugs, id: \.localID) { row($0) }
                 } header: {
                     heading(section)
                 }
+                .listSectionSeparator(.hidden)
             }
         }
         // Grouped, so a heading scrolls away with its month and never lies over a row.
@@ -35,7 +43,6 @@ struct AllBugsView: View {
         .scrollDismissesKeyboard(.immediately)
         .animation(still ? nil : .smooth(duration: 0.3), value: filter)
         .overlay { if found.isEmpty { nothing } }
-        .safeAreaBar(edge: .top) { if filter.count > 0 { FilterChips(filter: $filter) } }
         .background { Backdrop(image: model.bugs.first.flatMap { Stills.shared[$0]?.image }) }
         .foregroundStyle(.white)
         .navigationTitle("All bugs")

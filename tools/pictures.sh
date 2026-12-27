@@ -26,6 +26,8 @@ shoot() { # screen, file
 # The list of screens lives in the app, so a new screen gets its picture without a change here.
 screens=$(sed -n '/static let all = \[/,/\]/p' "$here/App/Demo/DemoScreens.swift" | grep -o '"[a-z-]*"' | tr -d '"')
 xcrun simctl launch "$id" "$bundle" -demo >/dev/null; sleep 5  # the first start is slow
+# The keyboard explains itself once on a new phone.
+xcrun simctl spawn "$id" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 for screen in $screens; do shoot "$screen" "$screen"; done
 
 # Large type, for the screens with the most on them.
@@ -42,6 +44,7 @@ print(next(r for r, ds in json.load(sys.stdin)["devices"].items() for d in ds if
 small=$(xcrun simctl create narrow com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")
 main=$id id=$small
 xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b >/dev/null
+xcrun simctl status_bar "$id" override --time 21:04 --batteryState charged --batteryLevel 80 --wifiBars 3
 xcrun simctl ui "$id" appearance dark
 xcrun simctl spawn "$id" defaults write -g AppleLocale en_ZA
 xcrun simctl install "$id" "$app"

@@ -112,7 +112,7 @@ struct BugsView: View {
     /// How tall a card to check is at least. A little less than it could be when that lets the second row end above the
     /// Record button before he scrolls: the title, the headings and the gaps take 188, the button and some air 80.
     private func card(_ page: CGFloat) -> CGFloat {
-        fixing.isEmpty || type.isAccessibilitySize ? 398 : min(398, max(300, page - 188 - 80 - row))
+        fixing.isEmpty || type.isAccessibilitySize ? 398 : min(398, max(240, page - 188 - 80 - row))
     }
 
     private func check(_ page: CGSize) -> some View {
