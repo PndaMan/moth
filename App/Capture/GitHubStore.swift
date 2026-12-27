@@ -23,24 +23,29 @@ import UIKit
     @ObservationIgnored private let drafts: Drafts
     @ObservationIgnored private let films: Films
     @ObservationIgnored private let transport: any Transport
-    @ObservationIgnored private var remote: [Bug] = []
+    @ObservationIgnored private var remote = BugList()
     @ObservationIgnored private var sending: [UUID: (edit: Edit, work: Task<Void, any Error>)] = [:]
     @ObservationIgnored private var isRetrying = false
-    @ObservationIgnored private let list: URL
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private let file: URL
 
     init(drafts: Drafts = Drafts(), films: Films = Films(), transport: any Transport = URLSessionTransport(), token: String? = TokenVault.read()) {
         self.drafts = drafts
         self.films = films
         self.transport = transport
         self.token = token
-        list = drafts.root.appending(path: "list.json")
+        file = drafts.root.appending(path: "list.json")
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).map({ _ in () }) {
                 self?.retry()
             }
         }
+        // The phone found a better title for a recording that waits here.
+        Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: Drafts.named).map({ _ in () }) { self?.show() }
+        }
         // The list from last time, so the app never opens empty.
-        if let data = try? Data(contentsOf: list), let saved = try? MothJSON.decode([Bug].self, from: data) { remote = saved }
+        if let data = try? Data(contentsOf: file), let saved = try? MothJSON.decode(BugList.self, from: data) { remote = saved }
         show()
     }
 
@@ -63,15 +68,27 @@ import UIKit
         token = nil
     }
 
+    /// Reads what's new. Older bugs come in page by page the first time, and `bugs` grows with each.
     func refresh() async {
+        if let reading { return await reading.value }
+        let work = Task { await read() }
+        reading = work
+        await work.value
+        reading = nil
+    }
+
+    private func read() async {
         if Choices.keepDays > 0 { films.clean(olderThan: Choices.keepDays) }
         defer { show() }
         guard token != nil else { return }
         defer { retry() }
         do {
-            remote = try await github.bugs()
+            try await github.read(after: remote) { [weak self] page in
+                self?.remote.take(page)
+                self?.show()
+            }
             problem = nil
-            try? MothJSON.encode(remote, pretty: false).write(to: list, options: .atomic)
+            save()
         } catch let error as GitHubError {
             problem = error.sentence
         } catch is CancellationError {
@@ -204,48 +221,45 @@ import UIKit
         try? FileManager.default.removeItem(at: films.video(number))
         if (try? FileManager.default.moveItem(at: film, to: films.video(number))) != nil { films.save(sent, number: number) }
         drafts.remove(id)
-        remote.removeAll { $0.id == number }
-        remote.insert(sent.bug, at: 0)
-        if let again = sent.bug.again, let index = remote.firstIndex(where: { $0.id == again }) {
-            remote[index].state = .sent
-            remote[index].fix = nil
-        }
+        remote.add(sent.bug)
+        if let again = sent.bug.again { remote.change(again) { ($0.state, $0.fix) = (.sent, nil) } }
+        save()
     }
 
     func works(_ bug: Bug) async throws {
-        try await github.close(bug.id)
-        if let index = remote.firstIndex(where: { $0.id == bug.id }) { remote[index].state = .done }
+        remote.change(bug.id, at: try await github.close(bug.id)) { $0.state = .done }
         // The recordings before this one are the same bug.
         var older = bug.again
-        while let number = older, let index = remote.firstIndex(where: { $0.id == number }), remote[index].state != .done {
-            try await github.close(number)
-            remote[index].state = .done
-            older = remote[index].again
+        while let number = older, let next = remote[number], next.state != .done {
+            remote.change(number, at: try await github.close(number)) { $0.state = .done }
+            older = next.again
         }
+        save()
         show()
     }
 
     func rename(_ bug: Bug, to title: String) async throws {
-        guard let title = Title.typed(title) else { return }
+        guard let title = Title.typed(Sanitizer.text(title)) else { return }
         if var draft = drafts.load(bug.localID) {
             (draft.bug.title, draft.bug.titleBy) = (title, .him)
             try drafts.save(draft)
             return show()
         }
-        guard let old = remote.first(where: { $0.localID == bug.localID }), old.title != title || old.titleBy != .him else { return }
+        guard let old = remote.bugs.first(where: { $0.localID == bug.localID }), old.title != title || old.titleBy != .him else { return }
         name(old.id, title, .him)
         do {
             // The list has the number: `bug` may be from before it was sent.
-            try await github.rename(old.id, to: title, by: .him)
+            let at = try await github.rename(old.id, to: title, by: .him)
+            name(old.id, title, .him, at: at)
+            save()
         } catch {
             name(old.id, old.title, old.titleBy)
             throw error
         }
     }
 
-    private func name(_ number: Int, _ title: String?, _ source: TitleSource?) {
-        guard let index = remote.firstIndex(where: { $0.id == number }) else { return }
-        (remote[index].title, remote[index].titleBy) = (title, source)
+    private func name(_ number: Int, _ title: String?, _ source: TitleSource?, at: Date? = nil) {
+        remote.change(number, at: at) { ($0.title, $0.titleBy) = (title, source) }
         show()
     }
 
@@ -254,21 +268,20 @@ import UIKit
             sending[bug.localID]?.work.cancel()
             _ = await sending[bug.localID]?.work.result
             // It may have half arrived, or got through just before the cancel.
-            let number = max(draft.bug.id, remote.first { $0.localID == bug.localID }?.id ?? 0, drafts.load(bug.localID)?.bug.id ?? 0)
-            if number > 0 { try await github.dismiss(number) }
+            let number = max(draft.bug.id, remote.bugs.first { $0.localID == bug.localID }?.id ?? 0, drafts.load(bug.localID)?.bug.id ?? 0)
+            if number > 0 { remote.remove(number, at: try await github.dismiss(number)) }
             drafts.remove(bug.localID)
             failed[bug.localID] = nil
-            remote.removeAll { $0.localID == bug.localID }
         } else if bug.id > 0 {
             // The recordings before this one are the same bug, and would turn up in its place.
             var chain = [bug.id]
-            while let older = remote.first(where: { $0.id == chain[0] })?.again, !chain.contains(older) { chain.insert(older, at: 0) }
+            while let older = remote[chain[0]]?.again, !chain.contains(older) { chain.insert(older, at: 0) }
             for number in chain {
-                try await github.dismiss(number)
-                remote.removeAll { $0.id == number }
+                remote.remove(number, at: try await github.dismiss(number))
                 films.remove(number)
             }
         }
+        save()
         show()
     }
 
@@ -280,6 +293,10 @@ import UIKit
         show()
     }
 
+    private func save() {
+        try? MothJSON.encode(remote, pretty: false).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
     private func show() {
         let waiting = drafts.all().map { recording -> Bug in
             var bug = recording.bug
@@ -289,8 +306,8 @@ import UIKit
         let local = Set(waiting.map(\.localID))
         // An issue whose upload broke off is still a draft here, not a second card.
         // And a bug he recorded again shows once, as the newest recording.
-        let recordedAgain = Set((waiting + remote).compactMap(\.again))
-        bugs = waiting + remote.filter { !local.contains($0.localID) && !recordedAgain.contains($0.id) }
+        let recordedAgain = Set((waiting + remote.bugs).compactMap(\.again))
+        bugs = waiting + remote.bugs.filter { !local.contains($0.localID) && !recordedAgain.contains($0.id) }
     }
 }
 

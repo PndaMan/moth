@@ -6,29 +6,45 @@ import Testing
 @testable import MothCore
 
 /// A small GitHub in memory. Fails the calls it's told to.
-private actor FakeGitHub: Transport {
+actor FakeGitHub: Transport {
     struct Call: Sendable { var method, path: String; var body: String; var headers: [String: String] }
     var calls: [Call] = []
     var issues: [Int: [String: Any]] = [:]
-    var comments: [Int: [String]] = [:]
+    var comments: [(issue: Int, body: String, at: Int)] = []
+    /// Its clock, in seconds. Every change takes one.
+    var clock = 1000
+    func wait(_ seconds: Int) { clock += seconds }
+    static func date(_ clock: Int) -> String { Date(timeIntervalSince1970: 1_798_300_000 + Double(clock)).ISO8601Format() }
+    static var now: Date { Date(timeIntervalSince1970: 1_798_300_000) }
+    private func touch(_ issue: Int) { clock += 1; issues[issue]?["updated_at"] = Self.date(clock) }
+    /// A bug that's been there since before the test.
+    func old(_ number: Int, title: String, closed: Bool) {
+        clock += 1
+        let line = IssueText.line(.init(localID: UUID(), duration: 3, recordedAt: Self.now, quote: "He said \(number)", titleBy: .phone))!
+        issues[number] = ["number": number, "state": closed ? "closed" : "open", "title": title, "body": line + "\n\n> He said \(number)",
+                          "labels": [["name": "app:delune"], ["name": "sent"]], "created_at": Self.date(clock), "updated_at": Self.date(clock)]
+    }
+    /// How many things the last list held.
+    var answered = 0
+    func forget(_ issue: Int) { issues[issue] = nil }
     var releases: [String: (id: Int, assets: [(Int, String)])] = [:]
     var files: [Int: Data] = [:]
     var failures: [String: Int] = [:]
     var next = 41
 
     func fail(_ call: String, _ status: Int?) { failures[call] = status }
-    func comment(_ issue: Int, _ text: String) { comments[issue, default: []].append(text) }
-    func label(_ issue: Int, _ labels: [String]) { issues[issue]?["labels"] = labels.map { ["name": $0] } }
+    func comment(_ issue: Int, _ text: String) { touch(issue); comments.append((issue, text, clock)) }
+    func label(_ issue: Int, _ labels: [String]) { issues[issue]?["labels"] = labels.map { ["name": $0] }; touch(issue) }
     func labels(_ issue: Int) -> [String] { (issues[issue]?["labels"] as? [[String: String]] ?? []).compactMap { $0["name"] } }
     func body(_ issue: Int) -> String { issues[issue]?["body"] as? String ?? "" }
     func title(_ issue: Int) -> String { issues[issue]?["title"] as? String ?? "" }
-    func set(_ issue: Int, _ key: String, _ value: String) { issues[issue]?[key] = value }
+    func set(_ issue: Int, _ key: String, _ value: String) { issues[issue]?[key] = value; touch(issue) }
     func state(_ issue: Int) -> String { issues[issue]?["state"] as? String ?? "" }
     func file(_ name: String, tag: String) -> Data? { releases[tag]?.assets.first { $0.1 == name }.flatMap { files[$0.0] } }
     var pictures: [String: Data] = [:]
     func put(_ data: Data, at path: String) { pictures[path] = data }
     func count() -> Int { issues.count }
-    func said(_ issue: Int) -> [String] { comments[issue] ?? [] }
+    func said(_ issue: Int) -> [String] { comments.filter { $0.issue == issue }.map(\.body) }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try answer(request, request.httpBody ?? Data()) }
     func upload(_ request: URLRequest, file: URL) async throws -> (Data, HTTPURLResponse) { try answer(request, Data(contentsOf: file)) }
@@ -57,6 +73,15 @@ private actor FakeGitHub: Transport {
         }
         func change(_ number: Int) {
             for (key, value) in json { issues[number]?[key] = key == "labels" ? (value as! [String]).map { ["name": $0] } : value }
+            touch(number)
+        }
+        let query = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { $1 }
+        /// One page, like GitHub's lists: sorted, only since a moment, and never more than asked for.
+        func list(_ all: [[String: Any]]) -> [[String: Any]] {
+            let key = (query["sort"] ?? "created") + "_at", size = Int(query["per_page"] ?? "30")!, page = Int(query["page"] ?? "1")!
+            let found = all.filter { ($0["updated_at"] as! String) >= query["since"] ?? "" }.sorted { ($0[key] as! String) < ($1[key] as! String) }
+            defer { answered = found.count }
+            return Array((query["direction"] == "asc" ? found : found.reversed()).dropFirst(size * (page - 1)).prefix(size))
         }
         switch (method, parts.first, parts.count) {
         case ("GET", nil, _): return try reply(200, ["private": true])
@@ -65,14 +90,18 @@ private actor FakeGitHub: Transport {
             return try picture.map { try reply(200, $0) } ?? reply(404, [:])
         case ("POST", "issues", 1):
             next += 1
-            issues[next] = ["number": next, "state": "open", "created_at": "2026-12-26T19:00:00Z", "labels": []]
+            issues[next] = ["number": next, "state": "open", "created_at": Self.date(clock + 1), "labels": []]
             change(next)
             return try reply(201, issues[next]!)
-        case ("GET", "issues", 1): return try reply(200, issues.keys.sorted(by: >).map { issues[$0]! })
+        case ("GET", "issues", 1): return try reply(200, list(Array(issues.values)))
+        case ("GET", "issues", 2) where parts[1] == "comments":
+            return try reply(200, list(comments.map {
+                ["body": $0.body, "created_at": Self.date($0.at), "updated_at": Self.date($0.at),
+                 "issue_url": "https://api.github.com/repos/PndaMan/moth-bugs/issues/\($0.issue)"]
+            }))
         case ("GET", "issues", 2): return try reply(200, issues[Int(parts[1])!]!)
         case ("PATCH", "issues", 2): change(Int(parts[1])!); return try reply(200, issues[Int(parts[1])!]!)
-        case ("GET", "issues", 3): return try reply(200, (comments[Int(parts[1])!] ?? []).map { ["body": $0] })
-        case ("POST", "issues", 3): comments[Int(parts[1])!, default: []].append(json["body"] as! String); return try reply(201, ["id": 1])
+        case ("POST", "issues", 3): comment(Int(parts[1])!, json["body"] as! String); return try reply(201, ["id": 1])
         case ("POST", "releases", 1):
             let tag = json["tag_name"] as! String
             if releases[tag] != nil { return try reply(422, ["errors": [["code": "already_exists"]]]) }
@@ -92,6 +121,15 @@ private actor FakeGitHub: Transport {
         case ("GET", "releases", 3): return try reply(200, files[Int(parts[2])!]!)
         default: return try reply(404, [:])
         }
+    }
+}
+
+extension GitHub {
+    /// Everything, read into an empty list.
+    @MainActor func bugs() async throws -> [MothCore.Bug] {
+        var list = BugList()
+        try await read(after: list) { list.take($0) }
+        return list.bugs
     }
 }
 

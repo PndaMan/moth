@@ -24,7 +24,7 @@ private actor YesGitHub: Transport {
         let path = request.url!.path()
         let body = path.hasSuffix("/moth-bugs") ? #"{"private":true}"# : path.hasSuffix("/issues") && request.httpMethod == "GET" ? "[]"
             : path.contains("/releases") ? #"{"id":5,"html_url":"https://github.com/x","assets":[]}"#
-            : #"{"number":9,"title":"x","body":"","state":"open","labels":[],"created_at":"2026-12-26T19:00:00Z"}"#
+            : #"{"number":9,"title":"x","body":"","state":"open","labels":[],"created_at":"2026-12-26T19:00:00Z","updated_at":"2026-12-26T19:00:00Z"}"#
         return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
     }
 }

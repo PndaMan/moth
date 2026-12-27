@@ -35,6 +35,17 @@ struct Drafts: Sendable {
         return recording
     }
 
+    /// Tells the list that a recording got its title later.
+    static let named = Notification.Name("MothDraftNamed")
+
+    /// The phone's title came after the recording was saved. Too late if he wrote one or has sent it already.
+    @MainActor func name(_ id: UUID, _ title: String) {
+        guard var recording = load(id), recording.bug.titleBy != .him, recording.bug.title != title, !wantsSending(id) else { return }
+        (recording.bug.title, recording.bug.titleBy) = (title, .phone)
+        guard (try? save(recording)) != nil else { return }
+        NotificationCenter.default.post(name: Self.named, object: nil)
+    }
+
     /// Newest first.
     func all() -> [Recording] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path())) ?? []

@@ -29,7 +29,17 @@ public enum Title {
         let parts = sentenceCase(words(in: line), said: said)
         guard (2...6).contains(parts.count) else { return nil }
         let title = parts.joined(separator: " ")
-        return title.count <= longest && !title.contains(where: { ".…?!`*".contains($0) }) ? title : nil
+        guard title.count <= longest, !title.contains(where: { ".…?!`*".contains($0) }) else { return nil }
+        // A name that shares no word with what he said is made up, or a refusal.
+        guard said.isEmpty || parts.contains(where: { part in said.contains { alike(part, $0.text) } }) else { return nil }
+        return title
+    }
+
+    /// "Albums" and "album": the same start, and neither is a word like "the".
+    private static func alike(_ one: String, _ other: String) -> Bool {
+        let one = Quote.letters(one), other = Quote.letters(other), start = min(4, one.count, other.count)
+        return start >= 2 && !weak.contains(one) && !weak.contains(other) && one.prefix(start) == other.prefix(start)
+            && abs(one.count - other.count) <= (start < 4 ? 1 : 4)
     }
 
     /// A title from his own words, for when nothing better is there. The part that says what broke stays in.

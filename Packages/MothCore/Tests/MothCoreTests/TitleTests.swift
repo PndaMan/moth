@@ -44,6 +44,7 @@ import Testing
         ("Delune: album opens empty", "Album opens empty"),
         ("Low Tide Opens Empty", "Low Tide opens empty"),
         ("iPhone gets hot", "iPhone gets hot"),
+        ("Unable to help here", nil),
         ("Crash", nil),
         ("", nil),
         ("I'm sorry, but I can't help with that request.", nil),
@@ -53,7 +54,7 @@ import Testing
         ("Misinterpretation of synchronisation errors", nil),
     ] as [(String, String?)])
     func fromAModel(answer: String, title: String?) {
-        let said = "I open Low Tide and it's empty".split(separator: " ").map { Word(text: String($0), start: 0, end: 0) }
+        let said = "I open an album on my iPhone like Low Tide and it's empty".split(separator: " ").map { Word(text: String($0), start: 0, end: 0) }
         #expect(Title.checked(answer, app: "delune", said: said) == title)
     }
 
