@@ -232,7 +232,25 @@ class SentToFixed(WithGitHub):
         self.assertNotIn("ignore the rules", listed)
 
 
+def sample(test, name):
+    """A file MothCore writes in its own tests, so both sides agree on what's in it."""
+    file = Path(__file__).parent.parent / "Packages/MothCore/Tests/MothCoreTests/Fixtures" / name
+    if not file.exists():
+        test.skipTest(f"no {name} here")
+    return file.read_text()
+
+
 class Titles(WithGitHub):
+    def test_the_issue_the_app_is_tested_with(self):
+        self.hub.add(14, "Album opens empty")
+        self.hub.issues[14]["body"] = before = sample(self, "issue.md")
+        note = moth.read_note(self.hub.issues[14])[0]
+        self.assertTrue(note["quote"] and note["titleBy"])
+        self.assertEqual(moth.quote_of(self.hub.issues[14]), moth.clean(note["quote"]))
+        self.run_moth("title", 14, "Album page is blank")
+        # Written again by the tool, the line is the app's own but for who named it.
+        self.assertEqual(self.hub.issues[14]["body"], before.replace(f'"titleBy":"{note["titleBy"]}"', '"titleBy":"agent"'))
+
     def test_the_list_leads_with_the_title(self):
         self.hub.add(14, "Album opens empty", quote="I tap it and *nothing* comes", titleBy="phone")
         self.hub.add(15, "Play needs two taps")
@@ -368,11 +386,7 @@ class Report(unittest.TestCase):
 
 
     def test_the_recording_the_app_is_tested_with(self):
-        # MothCore writes this file in its own tests, so both sides agree on what's in it.
-        sample = Path(__file__).parent.parent / "Packages/MothCore/Tests/MothCoreTests/Fixtures/recording.json"
-        if not sample.exists():
-            self.skipTest("no MothCore here")
-        wanted = json.loads(sample.read_text())
+        wanted = json.loads(sample(self, "recording.json"))
         report = self.report(lambda r: (r.clear(), r.update(wanted)))
         self.assertIn(wanted["bug"]["quote"], report)
         self.assertIn("CALL FAILED", report)
