@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import MothCore
 import Observation
+import SwiftUI
 import Testing
 @testable import Moth
 
@@ -85,6 +86,77 @@ import Testing
         #expect(held.ids == [bug.localID] && model.draft == nil)
         try await Task.sleep(for: .milliseconds(300))
         #expect(model.draft?.recording.bug.localID == bug.localID)
+    }
+
+    // MARK: Past bugs
+
+    private func past(_ id: Int, _ app: String, _ title: String, days: Double, _ state: BugState = .done, place: String? = nil, fix: String = "") -> MothCore.Bug {
+        MothCore.Bug(id: id, app: app, title: title, quote: "He said \(id)", duration: 3, recordedAt: now.addingTimeInterval(-days * 86400), state: state,
+                     fix: fix.isEmpty ? nil : Fix(summary: fix), place: place)
+    }
+    /// 15 December 2026, noon in London.
+    private let now = Date(timeIntervalSince1970: 1_797_336_000)
+    private var few: [MothCore.Bug] {
+        [past(1, "delune", "Lyrics run ahead", days: 200, place: "Player", fix: "Lyrics follow the sound."),
+         past(2, "delune", "Album opens empty", days: 1, .fixing, place: "Album"),
+         past(3, "Shutta", "Vote counts twice", days: 20, place: "Player"),
+         past(4, "Currents", "Pin on the wrong bank", days: 5)]
+    }
+
+    @Test func filterLeavesOutAndSorts() {
+        #expect(BugFilter().apply(to: few, now: now).map(\.id) == [2, 4, 3, 1])
+        #expect(BugFilter(oldestFirst: true).apply(to: few, now: now).map(\.id) == [1, 3, 4, 2])
+        #expect(BugFilter(apps: ["delune", "Shutta"]).apply(to: few, now: now).map(\.id) == [2, 3, 1])
+        #expect(BugFilter(show: .open).apply(to: few, now: now).map(\.id) == [2])
+        #expect(BugFilter(show: .done, when: .month).apply(to: few, now: now).map(\.id) == [4, 3])
+        // Two apps can both have a Player.
+        #expect(BugFilter(spots: [.init(app: "Shutta", place: "Player")]).apply(to: few, now: now).map(\.id) == [3])
+    }
+
+    @Test func searchFindsEveryWordAnywhere() {
+        func find(_ text: String) -> [Int] { BugFilter().apply(to: few, finding: text, now: now).map(\.id) }
+        #expect(find("delune lyrics") == [1])
+        #expect(find("SOUND") == [1])
+        #expect(find("player") == [3, 1])
+        #expect(find("said 4") == [4])
+        #expect(find("#2") == [2])
+        #expect(find("lyrics vote") == [])
+        #expect(find("  ") == [2, 4, 3, 1])
+    }
+
+    @Test func aPickedAppDropsScreensOfOthers() {
+        var filter = BugFilter(spots: [.init(app: "Shutta", place: "Player"), .init(app: "delune", place: "Album")])
+        #expect(filter.count == 2)
+        filter.apps = ["delune"]
+        #expect(filter.spots == [.init(app: "delune", place: "Album")])
+        #expect(filter.spots(in: few).map(\.place) == ["Album", "Player"])
+    }
+
+    @Test func openComesFirstThenMonths() {
+        let sections = BugSection.split(BugFilter().apply(to: few, now: now))
+        #expect(sections.map { $0.bugs.map(\.id) } == [[2], [4], [3], [1]])
+        #expect(sections.first?.month == nil)
+        #expect(Set(sections.map(\.id)).count == 4)
+    }
+
+    /// The title has to be whole on the narrowest card there is, at every text size.
+    @Test(arguments: [DynamicTypeSize.large, .xxxLarge, .accessibility5]) func theLongestTitleIsWhole(size: DynamicTypeSize) throws {
+        for clip in Demo.long.prefix(4) {
+            let bug = clip.recording.bug
+            #expect(bug.name.count == Title.longest)
+            let width: CGFloat = size.isAccessibilitySize ? 285 : size.isRoomy ? 188 : 118
+            let shown = UIHostingController(rootView: BugTitle(bug).font(.callout.weight(.bold)).dynamicTypeSize(size))
+            let free = UIHostingController(rootView: Text(verbatim: size.isRoomy ? bug.name.hyphenated : bug.name).font(.callout.weight(.bold)).dynamicTypeSize(size))
+            // Given hardly any height, it still takes all it needs.
+            let height = shown.sizeThatFits(in: CGSize(width: width, height: 10)).height
+            #expect(abs(height - free.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height) < 1)
+        }
+    }
+
+    @Test func longWordsMayBreakWithAHyphen() {
+        #expect("Album opens".hyphenated == "Album opens")
+        #expect("Notifications".hyphenated.contains("\u{AD}"))
+        #expect("Notifications again".hyphenated.replacingOccurrences(of: "\u{AD}", with: "") == "Notifications again")
     }
 
     @Test func aSentBugLeavesTheEditorAndLands() async throws {

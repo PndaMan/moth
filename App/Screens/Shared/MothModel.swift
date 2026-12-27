@@ -15,6 +15,10 @@ import SwiftUI
 
     enum Leaving { case sent, deleted }
 
+    /// The bug whose title or whose life is being asked about.
+    var renaming: Bug?
+    var removing: Bug?
+
     /// A recording that waited unsent, open in the editor again.
     private(set) var draft: Draft?
     struct Draft { var recording: Recording; var video: URL }
@@ -118,6 +122,24 @@ import SwiftUI
         }
     }
 
+    func rename(_ bug: Bug, to title: String) {
+        guard let title = Title.typed(title), title != bug.name else { return }
+        Task {
+            do { try await store.rename(bug, to: title) } catch { toast = Toast(kind: .trouble, text: "Not renamed") }
+        }
+    }
+
+    func remove(_ bug: Bug) {
+        Task {
+            do {
+                try await store.delete(bug)
+                toast = Toast(kind: .deleted, text: "Deleted")
+            } catch {
+                toast = Toast(kind: .trouble, text: "Not deleted")
+            }
+        }
+    }
+
     func works(_ bug: Bug) async -> Bool {
         do {
             try await store.works(bug)
@@ -138,11 +160,6 @@ import SwiftUI
         }
         return false
     }
-}
-
-extension Bug {
-    /// His words, or when he said nothing, when it was.
-    var headline: String { quote.isEmpty ? recordedAt.friendly : quote }
 }
 
 extension BugState {

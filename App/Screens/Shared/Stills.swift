@@ -1,4 +1,5 @@
 import AVFoundation
+import ImageIO
 import MothCore
 import Observation
 import UIKit
@@ -17,15 +18,46 @@ struct Still {
 
     private var held: [UUID: Still] = [:]
     @ObservationIgnored private var busy: Set<UUID> = []
+    /// Small ones for long lists. iOS throws them out when it needs the room.
+    @ObservationIgnored private let small = NSCache<NSUUID, Thumb>()
+    private final class Thumb { let still: Still; init(_ still: Still) { self.still = still } }
+#if DEBUG
+    /// Made-up bugs that share a picture.
+    @ObservationIgnored var same: [UUID: UUID] = [:]
+#endif
     @ObservationIgnored private let folder = URL.applicationSupportDirectory.appending(path: "stills")
 
     init() { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
 
-    subscript(bug: Bug) -> Still? { held[bug.localID] }
+    subscript(bug: Bug) -> Still? { held[key(bug)] }
+
+    private func key(_ bug: Bug) -> UUID {
+#if DEBUG
+        same[bug.localID] ?? bug.localID
+#else
+        bug.localID
+#endif
+    }
+
+    /// A small one from memory or disk. A bug whose picture isn't on the phone has none: a list of hundreds must not
+    /// start fetching videos.
+    func thumb(_ bug: Bug) async -> Still? {
+        let id = key(bug)
+        if let ready = small.object(forKey: id as NSUUID) { return ready.still }
+        var still: Still?
+        if let full = held[id] {
+            let size = CGSize(width: 184, height: 184 * full.image.size.height / max(1, full.image.size.width))
+            still = await full.image.byPreparingThumbnail(ofSize: size).map { Still(image: $0, focus: full.focus) }
+        } else {
+            still = await Self.readSmall(file(id))
+        }
+        if let still { small.setObject(Thumb(still), forKey: id as NSUUID) }
+        return still
+    }
 
     /// From memory, else from disk, else from the bug's video.
     func find(_ bug: Bug, in store: any BugStore) async {
-        let id = bug.localID
+        let id = key(bug)
         guard held[id] == nil, busy.insert(id).inserted else { return }
         defer { busy.remove(id) }
         if let still = await Self.read(file(id)) {
@@ -42,6 +74,7 @@ struct Still {
         let image = Self.burn(recording.edit, into: UIImage(cgImage: shot))
         let still = Still(image: image, focus: focus ?? recording.edit.middle ?? Still.middle)
         held[id] = still
+        small.removeObject(forKey: id as NSUUID)
         let file = file(id)
         Task.detached(priority: .utility) {
             try? image.jpegData(compressionQuality: 0.8)?.write(to: file)
@@ -53,8 +86,22 @@ struct Still {
 
     private nonisolated static func read(_ file: URL) async -> Still? {
         guard let image = UIImage(contentsOfFile: file.path)?.preparingForDisplay() else { return nil }
+        return Still(image: image, focus: focus(file))
+    }
+
+    /// Never holds the whole picture in memory.
+    private nonisolated static func readSmall(_ file: URL) async -> Still? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceShouldCacheImmediately: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 400,
+              ] as CFDictionary) else { return nil }
+        return Still(image: UIImage(cgImage: image), focus: focus(file))
+    }
+
+    private nonisolated static func focus(_ file: URL) -> CGFloat {
         let text = try? String(contentsOf: file.appendingPathExtension("focus"), encoding: .utf8)
-        return Still(image: image, focus: text.flatMap(Double.init).map { CGFloat($0) } ?? Still.middle)
+        return text.flatMap(Double.init).map { CGFloat($0) } ?? Still.middle
     }
 
     private nonisolated static func frame(of video: URL, at time: TimeInterval) async -> CGImage? {

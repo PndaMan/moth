@@ -18,6 +18,7 @@ struct RootView: View {
         }
         .toast($model.toast)
         .sheet(isPresented: $model.connecting) { GitHubSheet().environment(model) }
+        .modifier(BugActions(model: model))
         .environment(model)
         .preferredColorScheme(.dark)
         .tint(.lime)
@@ -26,7 +27,7 @@ struct RootView: View {
     private var home: some View {
         NavigationStack(path: $model.path) {
             BugsView()
-                .navigationDestination(for: Place.self) { _ in SettingsView() }
+                .navigationDestination(for: Place.self) { $0.view }
         }
         .accessibilityHidden(busy)
     }
@@ -75,8 +76,25 @@ struct RootView: View {
     }
 }
 
-/// Places in the app that aren't a bug.
-enum Place: Hashable { case settings }
+/// Where a tap can lead from the home screen.
+enum Place: Hashable {
+    case settings
+    /// All bugs, ready to type in.
+    case search
+    /// All bugs that are done.
+    case done
+    /// A bug opened from a list. The home screen opens its own with a zoom.
+    case bug(Bug)
+
+    @MainActor @ViewBuilder var view: some View {
+        switch self {
+        case .settings: SettingsView()
+        case .search: AllBugsView(finding: true)
+        case .done: AllBugsView(filter: BugFilter(show: .done))
+        case .bug(let bug): BugPage(bug: bug)
+        }
+    }
+}
 
 private struct FlyAway: ViewModifier {
     var gone: Double

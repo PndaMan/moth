@@ -23,3 +23,20 @@ extension Date {
         return format.string(from: self)
     }
 }
+
+extension Date {
+    /// "Today", "Yesterday", "24 Dec", and with the year once that isn't this one.
+    var day: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(self) { return String(localized: "Today") }
+        if calendar.isDateInYesterday(self) { return String(localized: "Yesterday") }
+        let short = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        return formatted(calendar.isDate(self, equalTo: .now, toGranularity: .year) ? short : short.year())
+    }
+
+    /// "December", and with the year once that isn't this one.
+    var monthName: String {
+        let month = Date.FormatStyle.dateTime.month(.wide)
+        return formatted(Calendar.current.isDate(self, equalTo: .now, toGranularity: .year) ? month : month.year())
+    }
+}

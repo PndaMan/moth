@@ -56,6 +56,15 @@ enum EditorTool: String, CaseIterable, Identifiable {
         }
     }
 
+    var title: String {
+        get { recording.bug.name }
+        set {
+            guard let title = Title.typed(newValue), title != recording.bug.name else { return }
+            recording.bug.title = title
+            recording.bug.titleBy = .him
+        }
+    }
+
     // MARK: Trim
 
     func beginStep() { steps.append(edit) }
