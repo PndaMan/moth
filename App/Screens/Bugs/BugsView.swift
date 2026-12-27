@@ -64,6 +64,8 @@ struct BugsView: View {
                 }
         }
         .background { Backdrop(image: (ready.first ?? fixing.first ?? done.first).flatMap { Stills.shared[$0]?.image }) }
+        // Renaming brings up the keyboard. The cards behind it keep their size.
+        .ignoresSafeArea(.keyboard)
         .foregroundStyle(.white)
         .toolbarVisibility(.hidden, for: .navigationBar)
         .navigationDestination(for: Bug.self) { bug in
