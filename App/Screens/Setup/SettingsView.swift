@@ -79,6 +79,8 @@ struct SettingsView: View {
         .foregroundStyle(.white)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.large)
+        // Home hides its bar. Here it holds the way back.
+        .toolbarVisibility(.visible, for: .navigationBar)
         .sheet(item: $sheet) { $0.view }
         .task(id: phase) { if phase == .active { await permits.look() } }
         .task { await findLanguages() }

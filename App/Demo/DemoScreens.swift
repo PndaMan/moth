@@ -38,7 +38,11 @@ struct DemoScreen: View {
         case "scrolled": page(Demo.checking, .network, atEnd: true)
         case "loading": page(Demo.vote, mood: .slow)
         case "not-loaded": page(Demo.vote, mood: .broken)
-        case "settings": NavigationStack { SettingsView(permits: Permits(microphone: .granted, control: true)) }.demo(.demo())
+        case "settings":
+            NavigationStack(path: .constant([1])) {
+                Color.black.navigationDestination(for: Int.self) { _ in SettingsView(permits: Permits(microphone: .granted, control: true)) }
+            }
+            .demo(.demo())
         case "bugs-fixing": NavigationStack { BugsView() }.demo(.demo(.checked))
         case "bugs-trouble": NavigationStack { BugsView() }.demo(.demo(.broken))
         case "bugs-empty": NavigationStack { BugsView() }.demo(.demo(.empty))
