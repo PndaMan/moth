@@ -104,11 +104,11 @@ import XCTest
         let pencil = app.buttons["Rename"].firstMatch
         XCTAssertTrue(pencil.waitForExistence(timeout: 10))
         pencil.tap()
-        let field = app.textViews["Title"].exists ? app.textViews["Title"] : app.textFields["Title"]
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
-        field.typeText(" sometimes\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Ready to type at once")
+        app.typeText(" sometimes\n")
         XCTAssertTrue(app.buttons["Rename"].firstMatch.waitForExistence(timeout: 4), "Return ends the typing")
-        XCTAssertEqual(field.value as? String, "Album opens empty sometimes")
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Title' AND value == 'Album opens empty sometimes'")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
     }
 
     /// A heading on the home screen, with how many bugs are under it.

@@ -294,7 +294,7 @@ private struct TitleField: View {
                 .focused(naming)
                 .submitLabel(.done)
                 .titleLimit($text)
-                .accessibilityAddTraits(.isHeader)
+                .accessibilityLabel("Title")
                 // Return ends the typing. It never becomes a second line.
                 .onChange(of: text) { _, new in
                     guard new.contains(where: \.isNewline) else { return }
