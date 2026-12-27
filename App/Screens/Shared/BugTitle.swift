@@ -10,12 +10,12 @@ struct BugTitle: View {
 
     var body: some View {
         // In large type one long word can be wider than its card. Then it breaks with a hyphen.
-        Text(verbatim: type.isRoomy ? bug.headline.hyphenated : bug.headline)
+        Text(verbatim: type.isRoomy ? bug.name.hyphenated : bug.name)
             .multilineTextAlignment(.leading)
             .lineLimit(nil)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel(Text(verbatim: bug.headline))
+            .accessibilityLabel(Text(verbatim: bug.name))
     }
 }
 
@@ -25,9 +25,6 @@ extension DynamicTypeSize {
 }
 
 extension Bug {
-    /// The title, or when he said nothing, when it was.
-    var headline: String { name.isEmpty ? recordedAt.friendly : name }
-
     /// What to say under the title in a list: how it was fixed, or else his words.
     var underline: String? {
         if state == .done, let summary = fix?.summary, !summary.isEmpty { return summary }
@@ -36,7 +33,7 @@ extension Bug {
 
     /// His words in quote marks, unless the title already is his words.
     var spoken: String? {
-        quote.isEmpty || quote.caseInsensitiveCompare(headline) == .orderedSame ? nil : "“\(quote)”"
+        quote.isEmpty || quote.caseInsensitiveCompare(name) == .orderedSame ? nil : "“\(quote)”"
     }
 }
 

@@ -123,8 +123,7 @@ import SwiftUI
     }
 
     func rename(_ bug: Bug, to title: String) {
-        let title = String(title.trimmed.prefix(Title.longest)).trimmed
-        guard !title.isEmpty, title != bug.name else { return }
+        guard let title = Title.typed(title), title != bug.name else { return }
         Task {
             do { try await store.rename(bug, to: title) } catch { toast = Toast(kind: .trouble, text: "Not renamed") }
         }
@@ -133,7 +132,7 @@ import SwiftUI
     func remove(_ bug: Bug) {
         Task {
             do {
-                try await store.remove(bug)
+                try await store.delete(bug)
                 toast = Toast(kind: .deleted, text: "Deleted")
             } catch {
                 toast = Toast(kind: .trouble, text: "Not deleted")

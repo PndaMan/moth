@@ -366,7 +366,7 @@ private struct BugTile: View {
         .clipShape(.rect(cornerRadius: 24, style: .continuous))
         .contentShape(.rect(cornerRadius: 24, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(verbatim: "\(bug.headline), \(bug.app)"))
+        .accessibilityLabel(Text(verbatim: "\(bug.name), \(bug.app)"))
         .accessibilityValue(bug.state == .draft || bug.state == .sending ? Text(bug.state.title) : Text(verbatim: ""))
     }
 

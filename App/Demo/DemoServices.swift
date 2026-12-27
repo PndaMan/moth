@@ -31,18 +31,25 @@ struct DemoError: LocalizedError {
 }
 
 @MainActor @Observable final class DemoStore: BugStore {
-    enum Mood { case normal, checked, empty, busy, slow, broken }
+    enum Mood { case normal, checked, empty, busy, slow, broken, year, long }
     let mood: Mood
     private(set) var bugs: [Bug]
     private var kept: [UUID: (Recording, URL)] = [:]
 
     init(_ mood: Mood) {
         self.mood = mood
-        bugs = mood == .empty ? [] : Demo.all.map(\.recording.bug)
+        let clips = switch mood {
+        case .empty: [Demo.Clip]()
+        case .year: Demo.all + Demo.year
+        case .long: Demo.long
+        default: Demo.all
+        }
+        bugs = clips.map(\.recording.bug)
+        for clip in clips { kept[clip.recording.bug.localID] = (clip.recording, clip.url) }
+        Stills.shared.same = Dictionary(uniqueKeysWithValues: Demo.year.map { ($0.recording.bug.localID, $0.like!) })
         if mood == .broken, let index = bugs.firstIndex(where: { $0.state == .fixing }) { bugs[index].state = .draft }
         if mood == .busy, let index = bugs.firstIndex(where: { $0.state == .fixing }) { bugs[index].state = .sending }
         if mood == .checked { for index in bugs.indices where bugs[index].state == .fixed { bugs[index].state = .done } }
-        for clip in Demo.all { kept[clip.recording.bug.localID] = (clip.recording, clip.url) }
         Task { for clip in Demo.all + [Demo.sent] { await Stills.shared.make(clip.recording, video: clip.url, focus: clip.focus) } }
     }
 

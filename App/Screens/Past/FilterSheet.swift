@@ -199,7 +199,7 @@ private struct CheckRow<Label: View>: View {
 }
 
 /// The screens of his apps that a bug was on.
-private struct SpotList: View {
+struct SpotList: View {
     @Binding var filter: BugFilter
     var bugs: [Bug]
     var text: String

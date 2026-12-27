@@ -10,6 +10,8 @@ struct DemoScreen: View {
         "setup", "setup-done", "control", "github", "github-wrong", "listening", "recording", "saving", "failed",
         "editor", "editor-trim", "editor-draw", "editor-hide", "before-after", "voice", "network", "logs", "info", "no-logs",
         "video", "scrolled", "loading", "not-loaded", "settings", "bugs", "bugs-fixing", "bugs-trouble", "bugs-empty", "activity",
+        "all-bugs", "all-bugs-filtered", "all-bugs-search", "all-bugs-typing", "all-bugs-nothing", "filter", "filter-picked", "filter-screens",
+        "rename", "naming", "bugs-long", "all-bugs-long", "bug-long",
     ]
 
     var body: some View {
@@ -47,15 +49,59 @@ struct DemoScreen: View {
         case "bugs-trouble": NavigationStack { BugsView() }.demo(.demo(.broken))
         case "bugs-empty": NavigationStack { BugsView() }.demo(.demo(.empty))
         case "activity": ActivityBoard()
+        case "all-bugs": list(AllBugsView())
+        case "all-bugs-filtered": list(AllBugsView(filter: Self.picked))
+        case "all-bugs-search": list(AllBugsView(text: "lyrics"))
+        case "all-bugs-typing": list(AllBugsView(text: "song", finding: true))
+        case "all-bugs-nothing": list(AllBugsView(filter: BugFilter(apps: ["Flutio"], show: .open), text: "lyrics"))
+        case "filter": list(AllBugsView(choosing: true))
+        case "filter-picked": list(AllBugsView(filter: Self.picked, choosing: true))
+        case "filter-screens": NavigationStack { SpotList(filter: .constant(Self.picked), bugs: Demo.all.map(\.recording.bug), text: "") }.demo(.demo())
+        case "rename": RenameDemo()
+        case "naming": page(Demo.checking, naming: true)
+        case "bugs-long": NavigationStack { BugsView() }.demo(.demo(.long))
+        case "all-bugs-long": list(AllBugsView(), mood: .long)
+        case "bug-long": page(Demo.long[0], mood: .long)
         default: NavigationStack { BugsView() }.demo(.demo())
         }
     }
 
-    private func page(_ clip: Demo.Clip, _ tab: BugTab = .voice, full: Bool = false, atEnd: Bool = false, mood: DemoStore.Mood = .normal) -> some View {
+    private func page(_ clip: Demo.Clip, _ tab: BugTab = .voice, full: Bool = false, atEnd: Bool = false, naming: Bool = false,
+                      mood: DemoStore.Mood = .normal) -> some View {
         NavigationStack(path: .constant([1])) {
-            Color.black.navigationDestination(for: Int.self) { _ in BugPage(bug: clip.recording.bug, tab: tab, full: full, atEnd: atEnd) }
+            Color.black.navigationDestination(for: Int.self) { _ in BugPage(bug: clip.recording.bug, tab: tab, full: full, atEnd: atEnd, naming: naming) }
+                .navigationDestination(for: Place.self) { $0.view }
         }
         .demo(.demo(mood))
+    }
+}
+
+private extension DemoScreen {
+    static let picked = BugFilter(apps: ["delune"], spots: [.init(app: "delune", place: "Player")], show: .done)
+
+    /// All bugs with a year of them, opened the way it opens from home.
+    func list(_ view: AllBugsView, mood: DemoStore.Mood = .year) -> some View {
+        NavigationStack(path: .constant([1])) {
+            Color.black.navigationDestination(for: Int.self) { _ in view }.navigationDestination(for: Place.self) { $0.view }
+        }
+        .demo(.demo(mood))
+    }
+}
+
+/// The question that comes from holding a bug.
+private struct RenameDemo: View {
+    @State private var model = MothModel(services: .demo())
+
+    var body: some View {
+        NavigationStack { BugsView() }
+            .modifier(BugActions(model: model))
+            .environment(model)
+            .preferredColorScheme(.dark)
+            .tint(.lime)
+            .task {
+                try? await Task.sleep(for: .seconds(1))
+                model.renaming = Demo.checking.recording.bug
+            }
     }
 }
 

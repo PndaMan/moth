@@ -30,6 +30,14 @@ struct BugFilter: Equatable {
     var when = When.any
     var oldestFirst = false
 
+    init(apps: Set<String> = [], spots: Set<Spot> = [], show: Show = .all, when: When = .any, oldestFirst: Bool = false) {
+        self.apps = apps
+        self.spots = spots
+        self.show = show
+        self.when = when
+        self.oldestFirst = oldestFirst
+    }
+
     /// How many things are being left out by. The order leaves nothing out.
     var count: Int { apps.count + spots.count + (show == .all ? 0 : 1) + (when == .any ? 0 : 1) }
 
@@ -48,7 +56,7 @@ struct BugFilter: Equatable {
             .filter { bug in
                 guard keeps(bug, now: now) else { return false }
                 guard !words.isEmpty else { return true }
-                let all = [bug.headline, bug.quote, bug.fix?.summary, bug.fix?.cause, bug.app, bug.place, bug.id > 0 ? "#\(bug.id)" : nil]
+                let all = [bug.name, bug.quote, bug.fix?.summary, bug.fix?.cause, bug.app, bug.place, bug.id > 0 ? "#\(bug.id)" : nil]
                     .compactMap(\.self).joined(separator: "\n")
                 return words.allSatisfy { all.localizedStandardContains($0) }
             }

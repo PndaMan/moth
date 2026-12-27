@@ -30,6 +30,25 @@ for screen in $screens; do shoot "$screen" "$screen"; done
 
 # Large type, for the screens with the most on them.
 xcrun simctl ui "$id" content_size accessibility-large
-for screen in setup editor before-after network settings bugs; do shoot "$screen" "large-$screen"; done
+for screen in setup editor before-after network settings bugs bugs-long all-bugs-long bug-long filter-picked; do shoot "$screen" "large-$screen"; done
+xcrun simctl ui "$id" content_size accessibility-extra-extra-extra-large
+for screen in bugs-long all-bugs-long bug-long filter; do shoot "$screen" "largest-$screen"; done
 xcrun simctl ui "$id" content_size large
+
+# The narrowest iPhone that runs iOS 26, where a title has the least room.
+runtime=$(xcrun simctl list devices -j | python3 -c '
+import json, sys
+print(next(r for r, ds in json.load(sys.stdin)["devices"].items() for d in ds if d["udid"] == sys.argv[1]))' "$id")
+small=$(xcrun simctl create narrow com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")
+main=$id id=$small
+xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b >/dev/null
+xcrun simctl ui "$id" appearance dark
+xcrun simctl spawn "$id" defaults write -g AppleLocale en_ZA
+xcrun simctl install "$id" "$app"
+xcrun simctl launch "$id" "$bundle" -demo >/dev/null; sleep 8
+for screen in bugs-long all-bugs-long bug-long all-bugs filter-picked bugs; do shoot "$screen" "narrow-$screen"; done
+xcrun simctl ui "$id" content_size accessibility-extra-extra-extra-large
+for screen in bugs-long all-bugs-long bug-long; do shoot "$screen" "narrow-largest-$screen"; done
+xcrun simctl shutdown "$id"
+id=$main
 ls "$out"

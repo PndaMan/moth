@@ -20,7 +20,7 @@ struct BugActions: ViewModifier {
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) { model.remove(bug) }
             } message: { bug in
-                Text(verbatim: bug.headline)
+                Text(verbatim: bug.name)
             }
     }
 }

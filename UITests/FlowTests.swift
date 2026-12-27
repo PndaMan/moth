@@ -67,6 +67,50 @@ import XCTest
         XCTAssertTrue(app.buttons["Record"].firstMatch.waitForExistence(timeout: 5))
     }
 
+    func testFindFilterAndClear() {
+        let app = start()
+        app.buttons["Search"].firstMatch.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Ready to type at once")
+        field.typeText("lyrics")
+        XCTAssertTrue(app.buttons.containing(NSPredicate(format: "label CONTAINS 'Lyrics stop halfway'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons.containing(NSPredicate(format: "label CONTAINS 'Album opens empty'")).firstMatch.exists)
+        field.buttons.firstMatch.tap()
+        picture("flow-search")
+    }
+
+    func testFilterFromDone() {
+        let app = start()
+        app.swipeUp()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Done'")).firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["All bugs"].waitForExistence(timeout: 5))
+        let filter = app.buttons["Filter"].firstMatch
+        XCTAssertEqual(filter.value as? String, "1 on")
+        filter.tap()
+        app.buttons["Shutta"].firstMatch.tap()
+        let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show ' AND label ENDSWITH 'bugs'")).firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 3))
+        XCTAssertEqual(show.label, "Show 3 bugs")
+        picture("flow-filter")
+        show.tap()
+        XCTAssertTrue(app.buttons["Shutta"].waitForExistence(timeout: 3), "What is on shows above the list")
+        app.buttons["Shutta"].firstMatch.tap()
+        XCTAssertEqual(filter.value as? String, "1 on")
+    }
+
+    func testRenameInPlace() {
+        let app = start("-screen", "before-after")
+        let pencil = app.buttons["Rename"].firstMatch
+        XCTAssertTrue(pencil.waitForExistence(timeout: 10))
+        pencil.tap()
+        let field = app.textViews["Title"].exists ? app.textViews["Title"] : app.textFields["Title"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.typeText(" sometimes\n")
+        XCTAssertTrue(app.buttons["Rename"].firstMatch.waitForExistence(timeout: 4), "Return ends the typing")
+        XCTAssertEqual(field.value as? String, "Album opens empty sometimes")
+    }
+
     /// A heading on the home screen, with how many bugs are under it.
     private func shelf(_ app: XCUIApplication, _ title: String, _ count: Int) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", title, "\(count)")).firstMatch

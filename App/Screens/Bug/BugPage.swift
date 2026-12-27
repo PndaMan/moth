@@ -310,11 +310,11 @@ private struct TitleField: View {
                 .accessibilityLabel("Rename")
             }
         }
-        .onChange(of: bug.headline, initial: true) { _, name in if !naming.wrappedValue { text = name } }
+        .onChange(of: bug.name, initial: true) { _, name in if !naming.wrappedValue { text = name } }
         .onChange(of: naming.wrappedValue) { _, typing in
             guard !typing else { return }
             // Emptied means never mind.
-            if text.trimmed.isEmpty { text = bug.headline } else if text.trimmed != bug.headline { model.rename(bug, to: text) }
+            if text.trimmed.isEmpty { text = bug.name } else if text.trimmed != bug.name { model.rename(bug, to: text) }
         }
     }
 }
