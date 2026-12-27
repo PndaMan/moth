@@ -59,6 +59,8 @@ jobs:
             -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$TEAM_ID" ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+      - name: What Apple would refuse
+        run: bash .github/scripts/check-app.sh "$RUNNER_TEMP/Moth.xcarchive/Products/Applications/Moth.app" signed
       - name: Upload
         env:
           ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
