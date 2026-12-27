@@ -357,6 +357,15 @@ public enum Sanitizer {
         var clean = recording
         clean.bug.quote = text(recording.bug.quote)
         clean.bug.title = recording.bug.title.flatMap { Title.typed(text($0)) }
+        if recording.bug.titleBy == .phone, let title = clean.bug.title {
+            // "password: x" is easy to spot in what he said, but not once a title has only the x.
+            let said = [recording.bug.quote, recording.words.map(\.text).joined(separator: " ")]
+            func all(_ texts: [String]) -> Set<String> { Set(texts.flatMap { $0.split(whereSeparator: \.isWhitespace) }.map { Quote.letters(String($0)) }) }
+            let hidden = all(said).subtracting(all(said.map(text)))
+            if title.split(separator: " ").contains(where: { hidden.contains(Quote.letters(String($0))) }) {
+                clean.bug.title = Title.fallback(clean.bug.quote)
+            }
+        }
         clean.bug.titleBy = clean.bug.title == nil ? nil : recording.bug.titleBy
         clean.bug.place = recording.bug.place.map { String(text($0).prefix(60)) }
         clean.bug.app = text(recording.bug.app)
