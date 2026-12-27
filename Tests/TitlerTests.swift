@@ -7,7 +7,7 @@ import Testing
     nonisolated private static let words = "Okay so I tap the album and it's just blank."
         .split(separator: " ").enumerated().map { Word(text: String($1), start: Double($0) * 0.3, end: Double($0) * 0.3 + 0.25) }
 
-    @Test func asksOnceMore() async {
+    @Test nonisolated func asksOnceMore() async {
         var answers = ["The album page that I open is completely blank every time", "Album Opens Empty."], prompts: [String] = []
         let title = await Titler.ask(words: Self.words, quote: "It's just blank", app: "delune") { prompt in
             prompts.append(prompt)
@@ -16,7 +16,7 @@ import Testing
         #expect(title == "Album opens empty" && prompts.count == 2 && prompts[0].contains("tap the album"))
     }
 
-    @Test func refusalsAndErrorsAreNoTitle() async {
+    @Test nonisolated func refusalsAndErrorsAreNoTitle() async {
         #expect(await Titler.ask(words: Self.words, quote: "x", app: "a") { _ in "I'm sorry, I can't help with that." } == nil)
         #expect(await Titler.ask(words: Self.words, quote: "x", app: "a") { _ in throw CancellationError() } == nil)
     }
@@ -28,7 +28,7 @@ import Testing
     }
 
     /// Whatever this Mac's or phone's model does, a name comes back whole or not at all, and in time.
-    @Test func theRealModelIsSafeToAsk() async {
+    @Test nonisolated func theRealModelIsSafeToAsk() async {
         let start = ContinuousClock.now, title = await Titler.phone(Self.words, "I tap the album and it's just blank", "delune")
         print("The model says: \(title ?? "nothing")")
         #expect((title?.count ?? 0) <= Title.longest && ContinuousClock.now - start < .seconds(25))
@@ -54,7 +54,7 @@ import Testing
         #expect(drafts.load(id)?.bug.title == "Cover is gone")
     }
 
-    @Test func nobodyWaitsForAStuckModel() async {
+    @Test nonisolated func nobodyWaitsForAStuckModel() async {
         let start = ContinuousClock.now
         let answer: String? = await Patience.answer(within: .milliseconds(100)) {
             // Deaf to being cancelled, like a model that hangs.

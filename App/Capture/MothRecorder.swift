@@ -307,7 +307,7 @@ import UIKit
             place: Quote.place(words: words, events: events)
         )
         // The phone thinks of a better name while the film is put together. He doesn't wait for it.
-        let app0 = bug.app, naming = again?.title == nil && !words.isEmpty ? Task { await titler(words, quote, app0) } : nil
+        let naming = again?.title == nil && !words.isEmpty ? Task { [app = bug.app] in await titler(words, quote, app) } : nil
         let id = bug.localID, video = drafts.video(bug.localID)
         var recording = Recording(bug: bug, words: words, events: events, info: info)
         do {
