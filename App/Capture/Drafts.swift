@@ -17,11 +17,22 @@ struct Drafts: Sendable {
 
     func make(_ id: UUID) throws {
         try FileManager.default.createDirectory(at: folder(id), withIntermediateDirectories: true)
+        guardRoot()
+    }
+
+    private func guardRoot() {
         // Films are large, and may show anything: not in the backup.
         var root = root
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? root.setResourceValues(values)
+    }
+
+    /// Something about all bugs, beside the drafts.
+    func write(_ data: Data, as name: String) {
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        guardRoot()
+        try? data.write(to: root.appending(path: name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     func save(_ recording: Recording) throws {

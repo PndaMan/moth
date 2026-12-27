@@ -7,6 +7,7 @@ import UIKit
 /// His bugs, on GitHub and on this phone.
 @MainActor @Observable final class GitHubStore: BugStore {
     static let shared = GitHubStore()
+    private static let file = "list.json"
 
     private(set) var bugs: [Bug] = []
     /// One plain sentence when the last refresh didn't work.
@@ -27,14 +28,12 @@ import UIKit
     @ObservationIgnored private var sending: [UUID: (edit: Edit, work: Task<Void, any Error>)] = [:]
     @ObservationIgnored private var isRetrying = false
     @ObservationIgnored private var reading: Task<Void, Never>?
-    @ObservationIgnored private let file: URL
 
     init(drafts: Drafts = Drafts(), films: Films = Films(), transport: any Transport = URLSessionTransport(), token: String? = TokenVault.read()) {
         self.drafts = drafts
         self.films = films
         self.transport = transport
         self.token = token
-        file = drafts.root.appending(path: "list.json")
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).map({ _ in () }) {
                 self?.retry()
@@ -45,7 +44,7 @@ import UIKit
             for await _ in NotificationCenter.default.notifications(named: Drafts.named).map({ _ in () }) { self?.show() }
         }
         // The list from last time, so the app never opens empty.
-        if let data = try? Data(contentsOf: file), let saved = try? MothJSON.decode(BugList.self, from: data) { remote = saved }
+        if let data = try? Data(contentsOf: drafts.root.appending(path: Self.file)), let saved = try? MothJSON.decode(BugList.self, from: data) { remote = saved }
         show()
     }
 
@@ -294,7 +293,7 @@ import UIKit
     }
 
     private func save() {
-        try? MothJSON.encode(remote, pretty: false).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        if let data = try? MothJSON.encode(remote, pretty: false) { drafts.write(data, as: Self.file) }
     }
 
     private func show() {

@@ -9,6 +9,8 @@ private actor YesGitHub: Transport {
     var uploads: [String] = []
     var isSlow = false
     func set(slow: Bool) { isSlow = slow }
+    var issues = "[]"
+    func set(list: [String]) { issues = "[" + list.joined(separator: ",") + "]" }
     func set(down: Bool) { isDown = down }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try answer(request) }
@@ -22,7 +24,7 @@ private actor YesGitHub: Transport {
     private func answer(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         if isDown { throw URLError(.notConnectedToInternet) }
         let path = request.url!.path()
-        let body = path.hasSuffix("/moth-bugs") ? #"{"private":true}"# : path.hasSuffix("/issues") && request.httpMethod == "GET" ? "[]"
+        let body = path.hasSuffix("/moth-bugs") ? #"{"private":true}"# : path.hasSuffix("/issues/comments") ? "[]" : path.hasSuffix("/issues") && request.httpMethod == "GET" ? issues
             : path.contains("/releases") ? #"{"id":5,"html_url":"https://github.com/x","assets":[]}"#
             : #"{"number":9,"title":"x","body":"","state":"open","labels":[],"created_at":"2026-12-26T19:00:00Z","updated_at":"2026-12-26T19:00:00Z"}"#
         return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
@@ -121,6 +123,22 @@ private actor YesGitHub: Transport {
         await github.set(down: false)
         try await store.delete(store.bugs[0])
         #expect(store.bugs.isEmpty)
+    }
+
+    /// The first time the phone knows no bug at all, and next time it needs no network for them.
+    @Test func theListStaysOnThePhone() async throws {
+        let root = Film.file("drafts"), films = Films(root: Film.file("films")), github = YesGitHub()
+        await github.set(list: [#"{"number":4,"title":"Album opens empty","body":"","state":"closed","labels":[{"name":"app:delune"}],"created_at":"2026-12-26T19:00:00Z","updated_at":"2026-12-26T19:00:00Z"}"#])
+        let store = GitHubStore(drafts: Drafts(root: root), films: films, transport: github, token: "t")
+        async let twice: Void = store.refresh()
+        await store.refresh()
+        await twice
+        #expect(store.problem == nil && store.bugs.map(\.name) == ["Album opens empty"])
+        await github.set(down: true)
+        let next = GitHubStore(drafts: Drafts(root: root), films: films, transport: github, token: "t")
+        #expect(next.bugs.map(\.id) == [4] && next.bugs[0].state == .done)
+        await next.refresh()
+        #expect(next.problem == "No connection." && next.bugs.count == 1)
     }
 
     /// Recorded again after Still broken, it's the same bug.
