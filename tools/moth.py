@@ -4,6 +4,9 @@
     moth.py list                       new bugs, oldest first
     moth.py start 14                   take bug 14, so no other agent does
     moth.py pull 14                    download it and write a report to read
+    moth.py title 14 "Album opens empty"
+    moth.py past 14                    older bugs in the same app, the likeliest relatives first
+    moth.py before 14 9                bug 9 had the same cause, or broke the same spot
     moth.py cause 14 "The server lost the disc number of old albums."
     moth.py fixed 14 --cause "…" --summary "Album pages load again." --pr https://github.com/…/pull/9 --after new.png
     moth.py demo                       make a pretend bug, to try the report
@@ -37,6 +40,8 @@ GIT = f"https://github.com/{REPO}"
 HOME = Path(os.environ.get("MOTH_HOME", Path.home() / ".cache" / "moth"))
 STATES = ("sent", "fixing", "fixed")  # labels; exactly one is on an open issue
 MOST_PICTURES = 12
+UNTITLED = "Untitled bug"  # the issue's title when there is none yet
+LONGEST_TITLE = 40  # Title.longest in MothCore: what fits on a card without being cut
 
 
 class Problem(Exception):
@@ -97,16 +102,22 @@ def _with_token(path, method, data, accept, save, token):
         raise Problem(f"Couldn't reach GitHub: {error.reason}") from None
 
 
-def issues(state_label):
-    """Every open issue with this label, oldest first."""
+def every(path):
+    """All of a list that GitHub gives out a hundred at a time."""
     found, page = [], 1
     while True:
-        batch = github(f"issues?state=open&labels={state_label}&per_page=100&page={page}&direction=asc")
-        # GitHub's lists run a few seconds behind its labels, so check the label on the issue itself.
-        found += [i for i in batch if "pull_request" not in i and state_of(i) == state_label]
+        batch = github(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+        found += batch
         if len(batch) < 100:
             return found
         page += 1
+
+
+def issues(state_label):
+    """Every open issue with this label, oldest first."""
+    # GitHub's lists run a few seconds behind its labels, so check the label on the issue itself.
+    return [i for i in every(f"issues?state=open&labels={state_label}&direction=asc")
+            if "pull_request" not in i and state_of(i) == state_label]
 
 
 def labels(issue):
@@ -143,33 +154,100 @@ def download(number, name, folder):
     part.replace(folder / name)
 
 
-def earlier_bug(issue):
-    """The issue this one records again ("Still broken"), or None. Moth notes it at the top of the issue."""
-    note = re.match(r"<!-- moth (\{.*?\}) -->", issue["body"] or "")
+# docs/issue-format.md describes an issue in full. Moth reads and writes the same thing.
+NOTE = "<!-- moth "
+
+
+def read_note(issue):
+    """What Moth hides on the first line of an issue: (its JSON, where that ends), or ({}, None)."""
+    body = issue["body"] or ""
     try:
-        again = json.loads(note[1]).get("again") if note else None
+        # raw_decode reads one JSON value and says where it stopped, whatever comes after it.
+        note, end = json.JSONDecoder().raw_decode(body, len(NOTE)) if body.startswith(NOTE) else ({}, None)
     except ValueError:
-        return None
+        return {}, None
+    return (note, end) if isinstance(note, dict) else ({}, None)
+
+
+def earlier_bug(issue):
+    """The issue this one records again ("Still broken"), or None."""
+    again = read_note(issue)[0].get("again")
     return again if isinstance(again, int) and 0 < again < issue["number"] else None
+
+
+def quote_of(issue):
+    """His words. An issue from before bugs had titles has them as its title."""
+    return clean(read_note(issue)[0].get("quote", issue["title"]))
 
 
 def tell(number, **said):
     """Write to Aidan's app: a comment with one block of JSON, which Moth shows on the bug's screen."""
-    note = {"cause": "", "summary": "", "pullRequest": None, "build": None, "after": None} | said
+    # Each note repeats what the ones before it said, so the newest is always the whole story.
+    empty = {"cause": "", "summary": "", "pullRequest": None, "build": None, "after": None, "before": None}
+    note = empty | known(told(number)) | said
     github(f"issues/{number}/comments", "POST",
            {"body": f"```moth-fix\n{json.dumps(note, ensure_ascii=False)}\n```"})
 
 
+def notes_in(comment):
+    """The notes in one comment that `tell` wrote."""
+    notes = []
+    for block in re.findall(r"```moth-fix\s*\n(.*?)\n```", comment["body"] or "", re.S):
+        try:
+            notes.append(json.loads(block))
+        except ValueError:
+            continue
+    return [note for note in notes if isinstance(note, dict)]
+
+
 def told(number):
     """What agents wrote on this issue with `tell`, oldest first."""
-    fixes = []
-    for comment in github(f"issues/{number}/comments?per_page=100"):
-        for block in re.findall(r"```moth-fix\s*\n(.*?)\n```", comment["body"] or "", re.S):
-            try:
-                fixes.append(json.loads(block))
-            except ValueError:
-                continue
-    return [fix for fix in fixes if isinstance(fix, dict)]
+    return [note for comment in every(f"issues/{number}/comments") for note in notes_in(comment)]
+
+
+def known(notes):
+    """Several notes as one: the last thing said about each field."""
+    return {key: value for note in notes for key, value in note.items() if value}
+
+
+def deleted(issue):
+    """Aidan deletes a bug in Moth by closing it as "not planned"."""
+    return issue["state"] == "closed" and issue.get("state_reason") == "not_planned"
+
+
+def past_bugs(issue):
+    """Older bugs in the same app as [(likeness, issue, what agents said)], the likeliest relatives first."""
+    app = app_of(issue)
+    if app == "?":
+        return []
+    older = [i for i in every(f"issues?state=all&labels=app:{app}")
+             if "pull_request" not in i and app_of(i) == app and i["number"] < issue["number"] and not deleted(i)]
+    # Every comment in the repository in a few calls, instead of one call for each bug.
+    said = {}
+    for comment in every("issues/comments"):
+        said.setdefault(int(comment["issue_url"].rsplit("/", 1)[1]), []).extend(notes_in(comment))
+
+    def words(one):
+        text = f"{one['title']} {quote_of(one)} {known(said.get(one['number'], [])).get('cause', '')}"
+        return {word for word in re.findall(r"\w+", text.lower()) if len(word) > 3}
+
+    place = read_note(issue)[0].get("place")
+    found = []
+    for one in older:
+        # The same screen says more than a shared word. It's a hint for the order, not a verdict.
+        likeness = len(words(issue) & words(one)) + (3 if place and read_note(one)[0].get("place") == place else 0)
+        found.append((likeness, one, known(said.get(one["number"], []))))
+    return sorted(found, key=lambda row: (-row[0], -row[1]["number"]))
+
+
+def describe(issue, said):
+    """An older bug in a line or three, for an agent to read."""
+    place = read_note(issue)[0].get("place")
+    lines = [f"{issue['number']:>4}  {state_of(issue):<6} {issue['created_at'][:10]}  {quoted(issue['title'])}"
+             + (f"  on {clean(place, 60)}" if place else "")]
+    lines += [f"{'':>6}{name}: {clean(said[key], 200)}"
+              for name, key in (("cause", "cause"), ("fix", "summary"), ("pull request", "pullRequest")) if said.get(key)]
+    return lines
 
 
 def save_picture(number, file):
@@ -227,6 +305,11 @@ def clean(text, most=300):
     text = " ".join(str(text or "").split())
     text = "".join(c for c in text if unicodedata.category(c)[0] != "C")
     return text if len(text) <= most else text[: most - 1] + "…"
+
+
+def quoted(text, most=120):
+    """In quotes, with the ones inside escaped, so it's clear where someone's words end."""
+    return json.dumps(clean(text, most), ensure_ascii=False)
 
 
 def fence(lines):
@@ -392,7 +475,7 @@ def video_length(video):
         raise Problem(f"{video} isn't a video ffmpeg can read.") from None
 
 
-def make_report(folder, name, fixes=(), causes=()):
+def make_report(folder, name, fixes=(), cause=None, title=None, relatives=()):
     """Turn video.mp4 and recording.json in `folder` into pictures and report.md."""
     recording = json.loads((folder / "recording.json").read_text())
     recording["words"] = sorted(recording.get("words") or [], key=lambda w: w["start"])
@@ -416,7 +499,10 @@ def make_report(folder, name, fixes=(), causes=()):
 
     lines, quiet = timeline(recording)
     said = [f"{clock(start):>7}  {text}" for start, _, text in sentences(recording["words"])]
-    about = [f"app         {clean(bug.get('app'), 40)}", f"recorded    {when(bug['recordedAt']):%Y-%m-%d %H:%M} UTC"]
+    # The issue has the title he sees now. The recording only has the first one.
+    title = clean(title or bug.get("title"))
+    about = [f"title       {title}"] if title and title != clean(bug["quote"]) else []
+    about += [f"app         {clean(bug.get('app'), 40)}", f"recorded    {when(bug['recordedAt']):%Y-%m-%d %H:%M} UTC"]
     about += [f"{key:<11} {clean(info[key], 60)}"
               for key in ("version", "build", "phone", "os", "connection", "battery") if info.get(key)]
 
@@ -428,9 +514,13 @@ def make_report(folder, name, fixes=(), causes=()):
         parts += ["## Still broken after an earlier fix",
                   "He tried this and it did not help. Find out why before you change anything.",
                   fence([clean(json.dumps(fix, ensure_ascii=False), 600) for fix in fixes])]
-    if causes:
+    if cause:
         parts += ["## A cause someone found before you", "Check it before you build on it.",
-                  fence([clean(cause) for cause in causes])]
+                  fence([clean(cause)])]
+    if relatives:
+        parts += ["## Older bugs that look like it",
+                  f"The likeliest first, by screen and shared words. `moth.py past {name}` has them all. If one had the "
+                  f"same cause, say so with `moth.py before {name} <its number>`.", fence(relatives)]
     parts += ["## Look at these", "\n".join(
                   [f"- `pictures/sheet.jpg`: the whole video, one picture every {step:.1f} s, left to right", *shots]),
               "## Everything he said", fence(said),
@@ -459,22 +549,79 @@ def command_list(_):
         hours = (now - when(issue["created_at"])).total_seconds() / 3600
         age = f"{hours:.0f}h" if hours < 48 else f"{hours / 24:.0f}d"
         note = f"  (still broken, was {again[number]})" if again[number] else ""
-        # json.dumps puts quotes round it and escapes the ones inside, so it's clear where his words end.
-        print(f"{number:>4}  {app_of(issue):<12} {age:>4}  {json.dumps(clean(issue['title'], 120), ensure_ascii=False)}{note}")
+        title, quote = clean(issue["title"]), quote_of(issue)
+        words = f"  he said {quoted(quote, 90)}" if quote != title else ""
+        title = "(needs a title)" if title == UNTITLED else quoted(title)
+        print(f"{number:>4}  {app_of(issue):<12} {age:>4}  {title}{words}{note}")
     if not new:
         print("No new bugs.")
     for issue in issues("fixing"):
         print(f"{issue['number']:>4}  {app_of(issue):<12} already being fixed, last touched {issue['updated_at'][:10]}")
 
 
+def command_past(options):
+    issue = github(f"issues/{options.number}")
+    rows = past_bugs(issue)
+    for _, one, said in rows if options.all else rows[:20]:
+        print("\n".join(describe(one, said)))
+    if not rows:
+        print("No older bugs in this app.")
+    elif len(rows) > 20 and not options.all:
+        print(f"and {len(rows) - 20} more with --all")
+
+
+def command_title(options):
+    issue = github(f"issues/{options.number}")
+    title = options.title.strip()
+    if title != clean(title) or "`" in title or title.endswith(".") or not 0 < len(title) <= LONGEST_TITLE:
+        raise Problem(f"A title is one plain line, {LONGEST_TITLE} characters at most, with no full stop.")
+    if not 2 <= len(title.split()) <= 6 or app_of(issue) in title.lower().split():
+        raise Problem("A title names the problem in 2 to 6 words, without the app's name: \"Album opens empty\".")
+    if title.lower() == UNTITLED.lower():
+        raise Problem("That's what Moth writes when a bug has no title yet.")
+    note, end = read_note(issue)
+    if note.get("titleBy") == "him":
+        raise Problem("Aidan wrote this title himself. It stays.")
+    change = {"title": title}
+    if end:
+        # Only the hidden note changes; the rest of the body stays as it is. An old issue has his words as its
+        # title, so they move into the note before the title goes.
+        note = {"quote": issue["title"]} | note | {"titleBy": "agent"}
+        text = json.dumps(note, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        # These characters go in as codes, which mean the same to JSON. Otherwise recorded words could end the
+        # comment they sit in, or mention somebody.
+        text = re.sub(r"[<>@#&\[]", lambda found: f"\\u{ord(found[0]):04x}", text)
+        change["body"] = NOTE + text + issue["body"][end:]
+    github(f"issues/{options.number}", "PATCH", change)
+    print(f"Bug {options.number} is now {quoted(title)}.")
+
+
+def older_bug(issue, number):
+    """Check a --before: it has to be an older bug in the same app."""
+    older = github(f"issues/{number}") if 0 < number < issue["number"] else None
+    if not older or app_of(older) != app_of(issue) or deleted(older):
+        raise Problem(f"Bug {number} isn't an older bug in the same app.")
+    return number
+
+
+def command_before(options):
+    issue = github(f"issues/{options.number}")
+    tell(options.number, before=older_bug(issue, options.older))
+    print(f"Moth links bug {options.number} to bug {options.older}, under Happened before.")
+
+
 def command_pull(options):
-    again = earlier_bug(github(f"issues/{options.number}"))
+    issue = github(f"issues/{options.number}")
+    again = earlier_bug(issue)
     fixes = [note for note in told(again) if note.get("summary")] if again else []
-    causes = [note["cause"] for note in told(options.number) if note.get("cause")]
+    cause = known(told(options.number)).get("cause")
     folder = bug_folder(options.number, options.to)
     download(options.number, "recording.json", folder)
     download(options.number, "video.mp4", folder)
-    print(make_report(folder, options.number, fixes, causes))
+    # The bug it records again has a part of the report to itself.
+    relatives = [line for likeness, one, said in past_bugs(issue)[:6] if likeness and one["number"] != again
+                 for line in describe(one, said)]
+    print(make_report(folder, options.number, fixes, cause, issue["title"], relatives))
 
 
 def command_start(options):
@@ -549,7 +696,7 @@ def make_demo(folder):
     event = lambda at, kind, title, **more: {"id": secrets.token_hex(8), "at": at, "kind": kind, "title": title, **more}
     recording = {
         "bug": {"id": 0, "localID": "00000000-0000-0000-0000-000000000000", "app": "delune", "duration": 12.0,
-                "quote": "I tap the album and it’s just blank", "recordedAt": "2026-12-26T19:04:00Z", "state": "sent"},
+                "title": "Album opens empty", "quote": "I tap the album and it’s just blank", "recordedAt": "2026-12-26T19:04:00Z", "state": "sent"},
         "words": words,
         "events": [event(0.2, "screen", "library"), event(0.5, "network", "GET /albums", status=200, ms=88),
                    event(4.1, "tap", "Album cover"), event(4.2, "screen", "library/album"),
@@ -578,6 +725,9 @@ def main(arguments=None):
     command("pull", command_pull, "download a bug and write its report").add_argument("--to", help="folder to use")
     command("start", command_start, "take a bug").add_argument("--undo", action="store_true", help="put it back")
     command("cause", command_cause, "say what breaks it, before it's fixed").add_argument("cause", help="one plain sentence")
+    command("title", command_title, "give it a better title").add_argument("title", help="2 to 6 words")
+    command("past", command_past, "older bugs in the same app").add_argument("--all", action="store_true", help="not only 20")
+    command("before", command_before, "link an older bug with the same cause").add_argument("older", type=int, help="its number")
     sub = command("fixed", command_fixed, "say it's fixed, once the pull request is merged")
     sub.add_argument("--cause", required=True, help="what broke it, in one plain sentence")
     sub.add_argument("--summary", required=True, help="what changed, in one plain sentence")

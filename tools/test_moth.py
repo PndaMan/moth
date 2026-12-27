@@ -41,14 +41,19 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != "Bearer test-token":
             return self.answer({}, 401)
         path = path.removeprefix("/repos/me/bugs/")
+        page = int(re.search(r"[?&]page=(\d+)", self.path + "&page=1")[1])
         if path == "issues":
-            label = re.search(r"labels=(\w+)", self.path)[1]
-            return self.answer([i for i in hub.issues.values()
-                                if i["state"] == "open" and label in [l["name"] for l in i["labels"]]])
+            label, state = re.search(r"labels=([\w:-]+)", self.path)[1], re.search(r"state=(\w+)", self.path)[1]
+            found = [i for i in hub.issues.values()
+                     if state in ("all", i["state"]) and label in [l["name"] for l in i["labels"]]]
+            return self.answer(found[page * 100 - 100 : page * 100])
+        if path == "issues/comments":
+            found = [c | {"issue_url": f"https://github/issues/{n}"} for n, all in hub.comments.items() for c in all]
+            return self.answer(found[page * 100 - 100 : page * 100])
         if m := re.fullmatch(r"issues/(\d+)", path):
             issue = hub.issues[int(m[1])]
             if self.command == "PATCH":
-                issue["state"], issue["labels"] = body["state"], [{"name": n} for n in body["labels"]]
+                issue |= body | ({"labels": [{"name": n} for n in body["labels"]]} if "labels" in body else {})
             return self.answer(issue)
         if m := re.fullmatch(r"issues/(\d+)/comments", path):
             if self.command == "POST":
@@ -72,10 +77,10 @@ class Hub:
     def __init__(self):
         self.issues, self.comments, self.files, self.storage_headers = {}, {}, {}, []
 
-    def add(self, number, title, app="delune", state="sent", files=None, again=None):
-        facts = {"duration": 12, "recordedAt": "2026-12-26T19:04:00Z"} | ({"again": again} if again else {})
+    def add(self, number, title, app="delune", state="sent", files=None, **note):
+        facts = {"duration": 12, "recordedAt": "2026-12-26T19:04:00Z"} | note
         self.issues[number] = {"number": number, "title": title, "state": "open",
-                               "body": f"<!-- moth {json.dumps(facts)} -->\n\n> {title}",
+                               "body": f"<!-- moth {json.dumps(facts)} -->\n\n> {note.get('quote', title)}\n\nmore",
                                "labels": [{"name": f"app:{app}"}, {"name": state}],
                                "created_at": "2026-12-26T19:04:00Z", "updated_at": "2026-12-26T19:04:00Z"}
         if files:
@@ -129,6 +134,8 @@ class WithGitHub(unittest.TestCase):
             self.run_moth(*arguments)
         return str(stopped.exception)
 
+
+class SentToFixed(WithGitHub):
     def test_from_sent_to_fixed(self):
         self.hub.add(14, "The album is blank", files=self.files())
         self.assertRegex(self.run_moth("list"), r'14  delune .*"The album is blank"')
@@ -148,9 +155,9 @@ class WithGitHub(unittest.TestCase):
         self.assertEqual(self.hub.issues[14]["state"], "open", "only Aidan closes it")
         early, final = (json.loads(c["body"].removeprefix("```moth-fix\n").removesuffix("\n```")) for c in self.hub.comments[14])
         self.assertEqual(early, {"cause": "Old albums have no disc number.", "summary": "", "pullRequest": None,
-                                 "build": None, "after": None})
+                                 "build": None, "after": None, "before": None})
         self.assertEqual(final, {"cause": "The server lost it.", "summary": "Album pages load again.",
-                                 "pullRequest": "https://github.com/a/b/pull/9", "build": None, "after": None})
+                                 "pullRequest": "https://github.com/a/b/pull/9", "build": None, "after": None, "before": None})
         self.assertFalse(report.exists(), "the recording doesn't stay on this computer")
 
     def test_two_agents_cannot_take_one_bug(self):
@@ -223,6 +230,92 @@ class WithGitHub(unittest.TestCase):
         listed = self.run_moth("list")
         self.assertEqual(len(listed.splitlines()), 1)
         self.assertNotIn("ignore the rules", listed)
+
+
+class Titles(WithGitHub):
+    def test_the_list_leads_with_the_title(self):
+        self.hub.add(14, "Album opens empty", quote="I tap it and *nothing* comes", titleBy="phone")
+        self.hub.add(15, "Play needs two taps")
+        self.hub.add(16, moth.UNTITLED, quote="", titleBy="phone")
+        listed = self.run_moth("list")
+        self.assertIn('"Album opens empty"  he said "I tap it and *nothing* comes"', listed)
+        self.assertIn("(needs a title)", listed)
+        self.assertNotIn("he said \"Play", listed, "an old bug has only his words")
+
+    def test_a_new_title(self):
+        self.hub.add(14, "Thing broken", quote="It is blank", titleBy="phone", place="a > b --> @sam #4 [x](y) <i>&", again=9)
+        before = self.hub.issues[14]["body"]
+        self.run_moth("title", 14, "Album opens empty")
+        issue = self.hub.issues[14]
+        self.assertEqual((issue["title"], issue["state"], self.hub.labels(14)), ("Album opens empty", "open", ["app:delune", "sent"]))
+        self.assertEqual(moth.read_note(issue)[0], moth.read_note({"body": before})[0] | {"titleBy": "agent"})
+        self.assertEqual(issue["body"].split("\n", 1)[1], before.split("\n", 1)[1], "the rest of the body stays")
+        # As docs/issue-format.md asks.
+        self.assertNotRegex(issue["body"].split("\n")[0].removeprefix("<!--").removesuffix("-->"), r"[<>@#&\[]")
+
+    def test_an_issue_from_before_titles(self):
+        self.hub.add(14, "I tap the album and it's just blank")
+        self.run_moth("title", 14, "Album opens empty")
+        self.assertIn('he said "I tap the album', self.run_moth("list"))
+        self.run_moth("title", 14, "Album page is blank")
+        self.assertIn('he said "I tap the album', self.run_moth("list"), "renamed twice")
+
+    def test_his_own_title_stays(self):
+        self.hub.add(14, "Mine", titleBy="him")
+        self.assertIn("It stays", self.refused("title", 14, "Album opens empty"))
+        self.assertEqual(self.hub.issues[14]["title"], "Mine")
+
+    def test_titles_that_do_not_fit(self):
+        self.hub.add(14, "Blank", titleBy="phone")
+        for title in ("Blank", "Album opens empty.", "Album\nopens empty", "delune opens empty", "Album `opens` empty",
+                      "Album opens completely empty after a while", "One two three four five six seven", moth.UNTITLED, ""):
+            self.refused("title", 14, title)
+        self.run_moth("title", 14, "Unrecognisablenesses fill the album list")
+        self.assertEqual(len(self.hub.issues[14]["title"]), moth.LONGEST_TITLE)
+
+    def test_older_bugs_in_the_same_app(self):
+        self.hub.add(3, "Lyrics run ahead", place="player")
+        self.hub.add(5, "Album list out of order", app="shutta")
+        self.hub.add(9, "Album page blank", place="library/album")
+        self.hub.issues[9]["state"] = "closed"
+        self.hub.comments[9] = [{"body": '```moth-fix\n{"cause": "No disc number.", "summary": "Loads."}\n```'}]
+        self.hub.add(10, "Album opens by mistake")
+        self.hub.issues[10] |= {"state": "closed", "state_reason": "not_planned"}
+        self.hub.add(14, "Album opens empty", place="library/album", files=self.files())
+        self.refused("before", 14, 10)
+        past = self.run_moth("past", 14).splitlines()
+        self.assertIn('9  done', past[0])
+        self.assertIn("cause: No disc number.", past[1])
+        self.assertIn("Lyrics", past[-1])
+        self.assertNotIn("out of order", "".join(past), "another app's")
+        self.assertNotIn("by mistake", "".join(past), "he deleted it")
+
+        report = Path(self.run_moth("pull", 14).strip()).read_text()
+        self.assertIn("No disc number.", report)
+        self.assertNotIn("Lyrics", report, "nothing in common")
+
+    def test_hundreds_of_older_bugs(self):
+        for number in range(1, 251):
+            self.hub.add(number, f"Fault {number}")
+            self.hub.comments[number] = [{"body": '```moth-fix\n{"cause": "C%d."}\n```' % number}]
+        self.hub.add(251, "Something else")
+        self.assertIn("and 230 more", self.run_moth("past", 251))
+        everything = self.run_moth("past", 251, "--all")
+        self.assertIn("cause: C1.", everything)
+        self.assertEqual(everything.count("cause:"), 250)
+
+    def test_happened_before_lasts_through_the_fix(self):
+        for number, app in ((5, "shutta"), (9, "delune")):
+            self.hub.add(number, "Old one", app=app)
+        self.hub.add(14, "New one", state="fixing", files=self.files())
+        for wrong in (5, 14, 20):
+            self.hub.issues.setdefault(20, self.hub.issues[14])
+            self.assertIn("isn't an older bug", self.refused("before", 14, wrong))
+        self.run_moth("before", 14, 9)
+        self.run_moth("cause", 14, "The same.")
+        self.run_moth("fixed", 14, "--cause", "The same again.", "--summary", "S.", "--pr", "https://github.com/a/b/pull/9")
+        self.assertEqual([note["before"] for note in moth.told(14)], [9, 9, 9])
+        self.assertEqual(moth.told(14)[-1]["cause"], "The same again.")
 
 
 class Report(unittest.TestCase):
